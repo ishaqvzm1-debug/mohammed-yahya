@@ -3,6 +3,8 @@ build/
 dist/
 coverage/
 .aistudio/
+/truckerofmugni/
+/truckersofkau/
 .DS_Store
 *.log
 .env*
