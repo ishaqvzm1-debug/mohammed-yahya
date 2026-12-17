@@ -11,10 +11,8 @@ import type {
   TrailerVariant,
   TimeOfDay,
   TurnSignal,
-  VehicleId,
   Weather,
 } from '../sim/types';
-import { VEHICLE_ORDER } from '../sim/vehicles';
 import { PARKING_BAYS } from '../sim/worldData';
 
 interface PlayingHUDProps {
@@ -41,7 +39,7 @@ interface PlayingHUDProps {
   onToggleTrailer: () => void;
   onCustomizeTrailer: (variant: TrailerVariant, livery: TrailerLivery) => void;
   onCycleCamera: () => void;
-  onSwitchVehicle: (id: VehicleId) => void;
+  onToggleVehicleMode: () => void;
   onTeleportBay: (bayId: string) => void;
   onResetVehicle: () => void;
   onHonk: () => void;
@@ -101,7 +99,7 @@ export function PlayingHUD({
   onToggleTrailer,
   onCustomizeTrailer,
   onCycleCamera,
-  onSwitchVehicle,
+  onToggleVehicleMode,
   onTeleportBay,
   onResetVehicle,
   onHonk,
@@ -298,6 +296,55 @@ export function PlayingHUD({
 
   return (
     <div className="game-hud fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-4 select-none">
+      {(hud.onFoot || hud.speedKmh === 0) && (
+        <div className="pointer-events-auto fixed bottom-20 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-1.5">
+          <button
+            type="button"
+            disabled={hud.onFoot && !hud.nearbyVehicleName}
+            onClick={onToggleVehicleMode}
+            className="rounded border border-cyan-300/70 bg-slate-950/90 px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-white shadow-lg disabled:opacity-60"
+          >
+            {hud.onFoot
+              ? hud.nearbyVehicleName
+                ? `Enter ${hud.nearbyVehicleName}`
+                : 'Walk near a vehicle'
+              : 'Exit vehicle'}
+            <span className="ml-2 text-cyan-300">[F]</span>
+          </button>
+          {hud.onFoot && (
+            <>
+              <span className="rounded bg-slate-950/80 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-200">
+                WASD to walk · F to enter
+              </span>
+              <div className="grid grid-cols-3 gap-1 lg:hidden">
+                {([
+                  ['KeyW', '↑', 'Forward'],
+                  ['KeyA', '←', 'Turn left'],
+                  ['KeyS', '↓', 'Back'],
+                  ['KeyD', '→', 'Turn right'],
+                ] as const).map(([key, label, name]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    aria-label={name}
+                    className={`h-10 w-12 rounded border border-slate-600 bg-slate-950/85 text-lg font-bold text-white touch-none ${key === 'KeyW' ? 'col-start-2' : ''}`}
+                    onPointerDown={(event) => {
+                      event.preventDefault();
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                      onDriveControl(key, 1);
+                    }}
+                    onPointerUp={() => onDriveControl(key, 0)}
+                    onPointerCancel={() => onDriveControl(key, 0)}
+                    onLostPointerCapture={() => onDriveControl(key, 0)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
       {/* TOP-CENTER HOOK / DELIVERY NOTIFICATION */}
       {(hud.nearbyHookableTrailer || hud.trailerActionNotice || hud.shiftNotice) && (
         <div className="fixed top-[108px] left-1/2 -translate-x-1/2 pointer-events-none z-20">
@@ -357,6 +404,18 @@ export function PlayingHUD({
               <line x1={toMini(235)} y1={toMini(-215)} x2={toMini(305)} y2={toMini(-215)} stroke="#b9a784" strokeWidth="1.8" />
               <line x1={toMini(235)} y1={toMini(215)} x2={toMini(305)} y2={toMini(215)} stroke="#b9a784" strokeWidth="1.8" />
               <line x1={toMini(184)} y1={toMini(0)} x2={toMini(235)} y2={toMini(0)} stroke="#b9a784" strokeWidth="1.8" />
+              {[-142, 0, 142].map((z) => (
+                <rect
+                  key={`homestead_${z}`}
+                  x={toMini(270) - 1.4}
+                  y={toMini(z) - 1.4}
+                  width="2.8"
+                  height="2.8"
+                  fill="#fbbf24"
+                  stroke="#422006"
+                  strokeWidth="0.7"
+                />
+              ))}
 
               {/* Parking & Freight Bays */}
               {PARKING_BAYS.map((b) => {
@@ -438,36 +497,6 @@ export function PlayingHUD({
             </div>
 
             <div className="flex flex-wrap gap-1">
-              {VEHICLE_ORDER.map((id) => {
-                const active = id === hud.vehicleId;
-                const label =
-                  id === 'auman_8x4'
-                    ? '8x4 Tractor'
-                    : id === 'sport_coupe'
-                      ? 'Coupe'
-                      : id === 'city_bus'
-                        ? 'Bus'
-                        : 'Box Truck';
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    tabIndex={-1}
-                    onClick={(e) => {
-                      e.currentTarget.blur();
-                      onSwitchVehicle(id);
-                    }}
-                    className={`px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider border cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-[#0284c7] border-[#7dd3fc] text-white'
-                        : 'bg-[#0c1320]/85 border-slate-700 text-slate-300 hover:border-slate-500'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-
               <button
                 type="button"
                 tabIndex={-1}
@@ -922,7 +951,7 @@ export function PlayingHUD({
       {/* HIGH-VISIBILITY CONTROL LEGEND */}
       <div className="desktop-control-legend pointer-events-none fixed bottom-28 left-1/2 -translate-x-1/2 z-20">
         <div className="rounded-full border border-sky-400/40 bg-slate-950/75 px-4 py-2 text-center text-[10px] md:text-xs font-extrabold tracking-[0.16em] text-white uppercase shadow-[0_12px_28px_rgba(2,6,23,0.7)] backdrop-blur-sm">
-          W/S Throttle · A/D Steer · Q/E Shift · C Clutch · Space Handbrake · T Trailer · V Camera · Tab Vehicle · Esc Pause
+          W/S Throttle · A/D Steer · Q/E Shift · C Clutch · Space Handbrake · T Trailer · V Camera · F Exit/Enter · Esc Pause
         </div>
       </div>
 

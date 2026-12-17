@@ -70,7 +70,7 @@ export function PauseModal({
             </div>
             <div>W/S: Throttle &amp; Brake · A/D: Steer · Space: Park Brake · T: Hook/Drop Trailer</div>
             <div>Q/E or 1-6/R/N: Shift Gear · C/Shift: Clutch · K: Auto-Clutch</div>
-            <div>Tab: Switch Car/Truck/Bus · V: Camera / Custom View · L: Lights · H: Horn</div>
+            <div>F: Exit/Enter Vehicle · V: Camera / Custom View · L: Lights · H: Horn</div>
           </div>
         )}
 

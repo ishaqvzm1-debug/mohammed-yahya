@@ -25,19 +25,19 @@ const INITIAL_HUD: HudSnapshot = {
   gear: 'N',
   clutch: 0,
   stalled: false,
-  engineOn: true,
+  engineOn: false,
   turnSignal: 'off',
   timeOfDay: 'day',
   weather: 'clear',
   autoClutch: true,
   automaticTransmission: false,
-  handbrake: false,
+  handbrake: true,
   braking: false,
   headlightsOn: true,
   roofLightsOn: true,
-  trailerAttached: true,
+  trailerAttached: false,
   trailerSupported: true,
-  activeTrailerName: 'Auman Galaxy 40ft Container',
+  activeTrailerName: null,
   activeTrailerVariant: 'container',
   activeTrailerLivery: 'auman_silver',
   nearbyHookableTrailer: null,
@@ -65,6 +65,8 @@ const INITIAL_HUD: HudSnapshot = {
   playerX: -24,
   playerZ: -8,
   playerHeading: 0,
+  onFoot: false,
+  nearbyVehicleName: null,
   trafficDots: [],
   trailerDots: [],
 };
@@ -97,11 +99,8 @@ export default function App() {
 
   const handleStart = useCallback(() => {
     gameRef.current?.initAudio();
-    if (hud.handbrake) {
-      gameRef.current?.toggleHandbrake();
-    }
     setPhase('playing');
-  }, [hud.handbrake]);
+  }, []);
 
   const handleSelectVehicle = useCallback((id: VehicleId) => {
     setSelectedVehicle(id);
@@ -182,6 +181,7 @@ export default function App() {
             gameRef.current?.setAutomaticSelector(selector)
           }
           onDriveControl={handleDriveControl}
+          onToggleVehicleMode={() => gameRef.current?.toggleVehicleMode()}
           mobileSteeringMode={mobileSteeringMode}
           onMobileSteeringModeChange={setMobileSteeringMode}
           onToggleHandbrake={() => gameRef.current?.toggleHandbrake()}
@@ -197,7 +197,6 @@ export default function App() {
           onToggleTrailer={() => gameRef.current?.toggleTrailer()}
           onCustomizeTrailer={(variant, livery) => gameRef.current?.customizeTrailer(variant, livery)}
           onCycleCamera={() => gameRef.current?.cycleCamera()}
-          onSwitchVehicle={handleSelectVehicle}
           onTeleportBay={(bayId) => gameRef.current?.teleportToBay(bayId)}
           onResetVehicle={() => gameRef.current?.resetVehicle()}
           onHonk={() => gameRef.current?.honk()}

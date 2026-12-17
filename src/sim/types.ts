@@ -251,6 +251,8 @@ export interface HudSnapshot {
   playerX: number;
   playerZ: number;
   playerHeading: number;
+  onFoot: boolean;
+  nearbyVehicleName: string | null;
   trafficDots: Array<{ x: number; z: number; kind: TrafficKind }>;
   trailerDots: Array<{ x: number; z: number; attached: boolean }>;
 }

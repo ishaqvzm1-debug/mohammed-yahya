@@ -111,7 +111,7 @@ export function TitleScreen({ selectedVehicle, onSelectVehicle, onStart }: Title
             }}
             className="px-7 py-3.5 rounded-xl bg-[linear-gradient(135deg,#0284c7,#0ea5e9,#38bdf8)] hover:brightness-110 active:translate-y-[1px] text-white font-extrabold tracking-[0.18em] text-sm uppercase shadow-[0_14px_34px_rgba(14,165,233,0.42)] border border-[#7dd3fc]/60 transition-all duration-200 cursor-pointer"
           >
-            Ignite Engine
+            Enter Garage
           </button>
           <span className="text-xs text-slate-300/80 tracking-wider uppercase font-medium">
             Press Enter or Space
@@ -122,7 +122,7 @@ export function TitleScreen({ selectedVehicle, onSelectVehicle, onStart }: Title
       {/* High-contrast control legend */}
       <div className="pointer-events-none w-full flex justify-center">
         <div className="mx-auto rounded-full border border-sky-400/40 bg-slate-950/60 px-4 py-2 text-center text-[10px] md:text-xs font-bold tracking-[0.14em] text-slate-100 uppercase shadow-[0_10px_24px_rgba(2,6,23,0.7)] backdrop-blur-sm">
-          W/S Throttle &amp; Brake · A/D Steer · Q/E Shift Gear · C Clutch · Space Handbrake · T Trailer · V Camera · Tab Vehicle · Esc Pause
+          W/S Throttle &amp; Brake · A/D Steer · Q/E Shift Gear · C Clutch · Space Handbrake · T Trailer · V Camera · F Exit/Enter · Esc Pause
         </div>
       </div>
     </div>

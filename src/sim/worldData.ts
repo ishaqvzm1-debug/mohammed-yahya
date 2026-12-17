@@ -100,6 +100,11 @@ export const WORLD_COLLIDERS: WorldBoxCollider[] = [
   { id: 'med_ew_w', label: 'E-W Expressway Median West', x: -144, z: 50, halfW: 30, halfD: 0.75, height: 0.75, kind: 'median' },
   { id: 'med_ew_c', label: 'E-W Expressway Median Mid', x: -44, z: 50, halfW: 48, halfD: 0.75, height: 0.75, kind: 'median' },
   { id: 'med_ew_e', label: 'E-W Expressway Median East', x: 114, z: 50, halfW: 56, halfD: 0.75, height: 0.75, kind: 'median' },
+
+  // East-side roadside homes beside the off-road test loop.
+  { id: 'rural_house_n', label: 'North Track House', x: 270, z: -142, halfW: 4, halfD: 3.5, height: 4.4, kind: 'building' },
+  { id: 'rural_house_mid', label: 'Trackside House', x: 270, z: 0, halfW: 4, halfD: 3.5, height: 4.4, kind: 'building' },
+  { id: 'rural_house_s', label: 'South Track House', x: 270, z: 142, halfW: 4, halfD: 3.5, height: 4.4, kind: 'building' },
 ];
 
 export const SIDEWALK_ISLANDS: SidewalkIsland[] = [
@@ -315,6 +320,7 @@ export const TRAFFIC_ROUTES: TrafficWaypoint[][] = [
 ];
 
 export function getZoneName(x: number, z: number): string {
+  if (x > 258 && x < 282 && Math.abs(z) > 112 && Math.abs(z) < 170) return 'OFF-ROAD HOMESTEAD';
   if (x > 205 && x < 336 && Math.abs(z) < 236) return 'EAST OFF-ROAD CIRCUIT';
   if (x > 16 && x < 48) return 'GRAND N-S 3-LANE HIGHWAY';
   if (z > 34 && z < 66) return 'GRAND E-W 3-LANE EXPRESSWAY';

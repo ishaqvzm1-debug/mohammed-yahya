@@ -19,6 +19,7 @@ import type {
   GamePhase,
   GearValue,
   HudSnapshot,
+  PedestrianState,
   TrailerLivery,
   TrailerState,
   TrailerVariant,
@@ -41,7 +42,7 @@ import {
   toggleWorldTrailerCoupling,
 } from '../sim/vehiclePhysics';
 import { VEHICLE_ORDER, VEHICLE_SPECS } from '../sim/vehicles';
-import { PARKING_BAYS, getZoneName } from '../sim/worldData';
+import { PARKING_BAYS, WORLD_COLLIDERS, getZoneName } from '../sim/worldData';
 import { buildPedestrianMesh, type PedestrianMeshHandle } from '../three/pedestrianModels';
 import { createContactShadowTexture } from '../three/proceduralTextures';
 import {
@@ -78,6 +79,7 @@ export interface GameController {
   honk: () => void;
   toggleMute: () => boolean;
   initAudio: () => void;
+  toggleVehicleMode: () => void;
 }
 
 interface GameCanvasProps {
@@ -249,6 +251,8 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
   const mountRef = useRef<HTMLDivElement | null>(null);
   const phaseRef = useRef<GamePhase>(phase);
   phaseRef.current = phase;
+  const selectedVehicleRef = useRef<VehicleId>(selectedVehicle);
+  selectedVehicleRef.current = selectedVehicle;
   const driveControlsRef = useRef<Record<DriveControlKey, number> | null>(null);
   const keyboardClutchPressed = useRef(false);
 
@@ -293,6 +297,12 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
     shakeTrauma: number;
     orbitAngle: number;
     snapCamera: boolean;
+    onFoot: boolean;
+    footX: number;
+    footZ: number;
+    footHeading: number;
+    walkPhase: number;
+    nearbyVehicleId: VehicleId | null;
   } | null>(null);
 
   const isClutchPressed = () =>
@@ -322,6 +332,30 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
     state.gearbox.rpm = state.engineOn ? VEHICLE_SPECS[sim.vehicleId].idleRpm : 0;
   };
 
+  const toggleVehicleMode = () => {
+    const sim = simRef.current;
+    if (!sim) return;
+    if (!sim.onFoot) {
+      if (Math.abs(sim.playerState.forwardSpeed) > 0.25) return;
+      const spec = VEHICLE_SPECS[sim.vehicleId];
+      sim.playerState.handbrake = true;
+      if (sim.playerState.trailer) sim.playerState.trailer.attached = false;
+      sim.footHeading = sim.playerState.heading;
+      sim.footX = sim.playerState.x + Math.cos(sim.footHeading) * (spec.width * 0.5 + 2.8);
+      sim.footZ = sim.playerState.z - Math.sin(sim.footHeading) * (spec.width * 0.5 + 2.8);
+      sim.onFoot = true;
+      sim.nearbyVehicleId = sim.vehicleId;
+      sim.snapCamera = true;
+      return;
+    }
+
+    const nearbyId = sim.nearbyVehicleId;
+    if (!nearbyId) return;
+    if (nearbyId !== sim.vehicleId) sim.switchRig(nearbyId);
+    sim.onFoot = false;
+    sim.snapCamera = true;
+  };
+
   useImperativeHandle(ref, () => ({
     initAudio: () => {
       simRef.current?.audio.init();
@@ -329,6 +363,7 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
     switchVehicle: (id: VehicleId) => {
       const sim = simRef.current;
       if (!sim || sim.vehicleId === id) return;
+      if (phaseRef.current === 'playing' && (!sim.onFoot || sim.nearbyVehicleId !== id)) return;
       sim.audio.init();
       sim.switchRig(id);
     },
@@ -555,23 +590,30 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
       const autoClutch = sim.playerState.gearbox.autoClutch;
       const automaticTransmission = sim.playerState.gearbox.automaticTransmission;
       sim.worldTrailers = createInitialWorldTrailers();
-      const starterTrailer = sim.worldTrailers.find((t) => t.attached) ?? null;
-      if (spec.id !== 'auman_8x4' && starterTrailer) {
-        starterTrailer.attached = false;
-        starterTrailer.parkedBayId = 'bay_depot_apron';
-        starterTrailer.x = PARKING_BAYS[0].x;
-        starterTrailer.z = PARKING_BAYS[0].z;
-        starterTrailer.heading = PARKING_BAYS[0].heading;
+      for (const trailer of sim.worldTrailers) {
+        if (trailer.attached) {
+          trailer.attached = false;
+          trailer.parkedBayId = PARKING_BAYS[0].id;
+          trailer.x = PARKING_BAYS[0].x;
+          trailer.z = PARKING_BAYS[0].z;
+          trailer.heading = PARKING_BAYS[0].heading;
+        }
       }
       sim.playerState = createInitialVehicleState(
         spec,
         HERO_SPAWN,
         autoClutch,
-        spec.id === 'auman_8x4',
-        starterTrailer,
+        false,
+        null,
       );
+      sim.playerState.engineOn = false;
       sim.playerState.gearbox.automaticTransmission = automaticTransmission;
-      sim.playerState.handbrake = false;
+      sim.playerState.handbrake = true;
+      sim.onFoot = false;
+      sim.nearbyVehicleId = null;
+      sim.footX = HERO_SPAWN.x;
+      sim.footZ = HERO_SPAWN.z;
+      sim.footHeading = HERO_SPAWN.heading;
       sim.parkHoldTimer = 0;
       sim.snapCamera = true;
       sim.rebuildAllTrailers();
@@ -615,6 +657,7 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
       callbacksRef.current.onMuteChange(next);
       return next;
     },
+    toggleVehicleMode,
   }));
 
   useEffect(() => {
@@ -668,8 +711,7 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
     // 2. Player Vehicle Rig & Persistent World Trailer Fleet
     let currentVehicleId: VehicleId = selectedVehicle;
     let worldTrailers = createInitialWorldTrailers();
-    const starterTrailer =
-      currentVehicleId === 'auman_8x4' ? worldTrailers.find((t) => t.attached) ?? null : null;
+    const starterTrailer = null;
     if (currentVehicleId !== 'auman_8x4') {
       for (const t of worldTrailers) {
         if (t.attached) {
@@ -680,6 +722,15 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
           t.heading = PARKING_BAYS[0].heading;
         }
       }
+    } else {
+      const stagedTrailer = worldTrailers.find((trailer) => trailer.attached);
+      if (stagedTrailer) {
+        stagedTrailer.attached = false;
+        stagedTrailer.parkedBayId = PARKING_BAYS[0].id;
+        stagedTrailer.x = PARKING_BAYS[0].x;
+        stagedTrailer.z = PARKING_BAYS[0].z;
+        stagedTrailer.heading = PARKING_BAYS[0].heading;
+      }
     }
 
     let playerState = createInitialVehicleState(
@@ -689,6 +740,8 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
       Boolean(starterTrailer),
       starterTrailer,
     );
+    playerState.engineOn = false;
+    playerState.handbrake = true;
     let playerRig: VehicleRig = buildPlayerVehicleRig(
       currentVehicleId,
       VEHICLE_SPECS[currentVehicleId],
@@ -703,6 +756,53 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
     playerRig.root.position.set(playerState.x, 0, playerState.z);
     playerRig.root.rotation.y = playerState.heading;
     scene.add(playerRig.root);
+
+    const garageSpots: Record<VehicleId, { x: number; z: number; heading: number }> = {
+      auman_8x4: { x: -24, z: -8, heading: 0 },
+      sport_coupe: { x: -13, z: -8, heading: Math.PI / 2 },
+      city_bus: { x: 2, z: -8, heading: Math.PI / 2 },
+      box_truck: { x: -13, z: 9, heading: Math.PI / 2 },
+    };
+    const parkedVehicleRigs = new Map<
+      VehicleId,
+      { rig: VehicleRig; lamps: SignalLamps; x: number; z: number; heading: number }
+    >();
+    for (const id of VEHICLE_ORDER) {
+      if (id === currentVehicleId) continue;
+      const spot = garageSpots[id];
+      const rig = buildPlayerVehicleRig(id, VEHICLE_SPECS[id], maxAniso, shadowTex);
+      const lamps = addSignalLamps(rig, VEHICLE_SPECS[id].width, VEHICLE_SPECS[id].length);
+      rig.root.position.set(spot.x, 0, spot.z);
+      rig.root.rotation.y = spot.heading;
+      scene.add(rig.root);
+      parkedVehicleRigs.set(id, { rig, lamps, ...spot });
+    }
+
+    const avatarState: PedestrianState = {
+      id: 'player',
+      x: playerState.x,
+      z: playerState.z,
+      heading: playerState.heading,
+      speed: 0,
+      baseSpeed: 0,
+      walkPhase: 0,
+      role: 'civilian',
+      shirtHex: 0x26323b,
+      pantsHex: 0x15191e,
+      waypoints: [],
+      wpIndex: 0,
+      waiting: false,
+    };
+    const playerAvatar = buildPedestrianMesh(avatarState, shadowTex);
+    const backpack = new THREE.Mesh(
+      new THREE.BoxGeometry(0.38, 0.42, 0.18),
+      new THREE.MeshStandardMaterial({ color: 0x202820, roughness: 0.94 }),
+    );
+    backpack.position.set(0, 1.08, -0.18);
+    backpack.castShadow = true;
+    playerAvatar.root.add(backpack);
+    playerAvatar.root.visible = false;
+    scene.add(playerAvatar.root);
 
     const trailerRigs = new Map<string, SemiTrailerRig>();
     const syncTrailerMesh = (tr: TrailerState) => {
@@ -808,8 +908,7 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
     const raycaster = new THREE.Raycaster();
 
     const switchRig = (nextId: VehicleId) => {
-      scene.remove(playerRig.root);
-      currentVehicleId = nextId;
+      if (nextId === currentVehicleId) return;
       const prevX = playerState.x;
       const prevZ = playerState.z;
       const prevHeading = playerState.heading;
@@ -817,27 +916,79 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
       const automaticTransmission = playerState.gearbox.automaticTransmission;
       const prevDist = playerState.distanceDrivenM;
       const prevDamage = playerState.damageCount;
+      const wasOnFoot = Boolean(simRef.current?.onFoot);
+      let spawn = { x: prevX, z: prevZ, heading: prevHeading };
+      let reusedParkedRig = false;
+
+      if (wasOnFoot) {
+        parkedVehicleRigs.set(currentVehicleId, {
+          rig: playerRig,
+          lamps: signalLamps,
+          x: prevX,
+          z: prevZ,
+          heading: prevHeading,
+        });
+        const parkedTarget = parkedVehicleRigs.get(nextId);
+        if (parkedTarget) {
+          scene.remove(parkedTarget.rig.root);
+          playerRig = parkedTarget.rig;
+          signalLamps = parkedTarget.lamps;
+          spawn = { x: parkedTarget.x, z: parkedTarget.z, heading: parkedTarget.heading };
+          parkedVehicleRigs.delete(nextId);
+          reusedParkedRig = true;
+        }
+      } else if (phaseRef.current === 'title') {
+        const oldSpot = garageSpots[currentVehicleId];
+        playerRig.root.position.set(oldSpot.x, 0, oldSpot.z);
+        playerRig.root.rotation.y = oldSpot.heading;
+        parkedVehicleRigs.set(currentVehicleId, {
+          rig: playerRig,
+          lamps: signalLamps,
+          ...oldSpot,
+        });
+        const parkedTarget = parkedVehicleRigs.get(nextId);
+        if (parkedTarget) {
+          scene.remove(parkedTarget.rig.root);
+          playerRig = parkedTarget.rig;
+          signalLamps = parkedTarget.lamps;
+          parkedVehicleRigs.delete(nextId);
+          reusedParkedRig = true;
+        }
+      } else {
+        scene.remove(playerRig.root);
+        signalLamps.dispose();
+        const parkedTarget = parkedVehicleRigs.get(nextId);
+        if (parkedTarget) {
+          scene.remove(parkedTarget.rig.root);
+          spawn = { x: parkedTarget.x, z: parkedTarget.z, heading: parkedTarget.heading };
+          parkedTarget.lamps.dispose();
+          parkedVehicleRigs.delete(nextId);
+        }
+      }
 
       // Leave any currently attached trailer safely parked on its landing gear when switching away from 8x4
       if (playerState.trailer && nextId !== 'auman_8x4') {
         playerState.trailer.attached = false;
       }
       const keepAttached = nextId === 'auman_8x4' ? playerState.trailer : null;
+      currentVehicleId = nextId;
 
       playerState = createInitialVehicleState(
         VEHICLE_SPECS[nextId],
-        { x: prevX, z: prevZ, heading: prevHeading },
+        spawn,
         autoClutch,
         Boolean(keepAttached),
         keepAttached,
       );
+      playerState.engineOn = false;
+      playerState.handbrake = true;
       playerState.gearbox.automaticTransmission = automaticTransmission;
-      playerState.handbrake = false;
       playerState.distanceDrivenM = prevDist;
       playerState.damageCount = prevDamage;
-      playerRig = buildPlayerVehicleRig(nextId, VEHICLE_SPECS[nextId], maxAniso, shadowTex);
-      signalLamps.dispose();
-      signalLamps = addSignalLamps(playerRig, VEHICLE_SPECS[nextId].width, VEHICLE_SPECS[nextId].length);
+      if (!reusedParkedRig) {
+        playerRig = buildPlayerVehicleRig(nextId, VEHICLE_SPECS[nextId], maxAniso, shadowTex);
+        signalLamps = addSignalLamps(playerRig, VEHICLE_SPECS[nextId].width, VEHICLE_SPECS[nextId].length);
+      }
       playerRig.root.position.set(playerState.x, 0, playerState.z);
       playerRig.root.rotation.y = playerState.heading;
       scene.add(playerRig.root);
@@ -868,7 +1019,17 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
       shakeTrauma: 0,
       orbitAngle: 0.62,
       snapCamera: false,
+      onFoot: false,
+      footX: playerState.x,
+      footZ: playerState.z,
+      footHeading: playerState.heading,
+      walkPhase: 0,
+      nearbyVehicleId: null,
     };
+
+    if (selectedVehicleRef.current !== currentVehicleId) {
+      switchRig(selectedVehicleRef.current);
+    }
 
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
@@ -906,7 +1067,6 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
         if (code === 'Enter' || code === 'Space') {
           e.preventDefault();
           audio.init();
-          playerState.handbrake = false;
           callbacksRef.current.onPhaseChange('playing');
           return;
         }
@@ -929,6 +1089,13 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
 
       const sim = simRef.current!;
       const spec = VEHICLE_SPECS[sim.vehicleId];
+      if (code === 'KeyF') {
+        toggleVehicleMode();
+        return;
+      }
+      if (sim.onFoot && !['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) {
+        return;
+      }
       const shiftToGear = (gear: GearValue) => {
         if (sim.playerState.gearbox.automaticTransmission) {
           if (gear === 'R' || gear === 'N') {
@@ -1035,8 +1202,7 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
           audio.setMuted(muted);
           callbacksRef.current.onMuteChange(muted);
         } else if (code === 'Tab') {
-          const idx = VEHICLE_ORDER.indexOf(sim.vehicleId);
-          switchRig(VEHICLE_ORDER[(idx + 1) % VEHICLE_ORDER.length]);
+          toggleVehicleMode();
         } else if (code === 'KeyI') {
           toggleEngine();
         }
@@ -1247,9 +1413,41 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
       }
 
       if (curPhase === 'playing') {
-        if (sim.hitstopTimer > 0) {
+        if (sim.onFoot) {
+          const turn = Math.max(driveControls.KeyA, keysHeld.has('KeyA') || keysHeld.has('ArrowLeft') ? 1 : 0) -
+            Math.max(driveControls.KeyD, keysHeld.has('KeyD') || keysHeld.has('ArrowRight') ? 1 : 0);
+          const direction = Math.max(driveControls.KeyW, keysHeld.has('KeyW') || keysHeld.has('ArrowUp') ? 1 : 0) -
+            Math.max(driveControls.KeyS, keysHeld.has('KeyS') || keysHeld.has('ArrowDown') ? 1 : 0);
+          sim.footHeading += turn * 2.25 * dt;
+          const walkSpeed = direction * 3.2;
+          const nextX = sim.footX + Math.sin(sim.footHeading) * walkSpeed * dt;
+          const nextZ = sim.footZ + Math.cos(sim.footHeading) * walkSpeed * dt;
+          const blocked = WORLD_COLLIDERS.some(
+            (collider) =>
+              Math.abs(nextX - collider.x) < collider.halfW + 0.35 &&
+              Math.abs(nextZ - collider.z) < collider.halfD + 0.35,
+          );
+          if (!blocked && Math.abs(nextX) < 330 && Math.abs(nextZ) < 330) {
+            sim.footX = nextX;
+            sim.footZ = nextZ;
+          }
+          sim.walkPhase += Math.abs(walkSpeed) * dt * 3.4;
+          avatarState.x = sim.footX;
+          avatarState.z = sim.footZ;
+          avatarState.heading = sim.footHeading;
+          playerAvatar.root.visible = true;
+          playerAvatar.root.position.set(sim.footX, 0, sim.footZ);
+          playerAvatar.root.rotation.y = sim.footHeading;
+          const swing = Math.sin(sim.walkPhase) * Math.min(0.55, Math.abs(walkSpeed) * 0.17);
+          playerAvatar.leftLeg.rotation.x = swing;
+          playerAvatar.rightLeg.rotation.x = -swing;
+          playerAvatar.leftArm.rotation.x = -swing * 0.72;
+          playerAvatar.rightArm.rotation.x = swing * 0.72;
+        } else if (sim.hitstopTimer > 0) {
+          playerAvatar.root.visible = false;
           sim.hitstopTimer = Math.max(0, sim.hitstopTimer - dt);
         } else {
+          playerAvatar.root.visible = false;
           const throttle = Math.max(
             driveControls.KeyW,
             keysHeld.has('KeyW') || keysHeld.has('ArrowUp') ? 1 : 0,
@@ -1356,6 +1554,25 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
         }
 
         const parkingStatus = evaluateParkingStatus(playerState, spec, PARKING_BAYS);
+        if (sim.onFoot) {
+          let closestId: VehicleId | null = null;
+          let closestDistance = 7;
+          const activeDistance = Math.hypot(sim.footX - playerState.x, sim.footZ - playerState.z);
+          if (activeDistance < closestDistance) {
+            closestId = sim.vehicleId;
+            closestDistance = activeDistance;
+          }
+          for (const [id, parked] of parkedVehicleRigs) {
+            const distance = Math.hypot(sim.footX - parked.x, sim.footZ - parked.z);
+            if (distance < closestDistance) {
+              closestId = id;
+              closestDistance = distance;
+            }
+          }
+          sim.nearbyVehicleId = closestId;
+        } else {
+          sim.nearbyVehicleId = null;
+        }
         world.bayVisuals.forEach((bv, id) => {
           const isNearest = parkingStatus.nearestBay?.id === id;
           if (isNearest && parkingStatus.isParkedCleanly) {
@@ -1391,7 +1608,20 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
 
         const camLerp = (alpha: number) => (sim.snapCamera ? 1 : alpha);
 
-        if (sim.cameraMode === 'cab') {
+        if (sim.onFoot) {
+          _camDesired.set(
+            sim.footX - Math.sin(sim.footHeading) * 7.5,
+            4.0,
+            sim.footZ - Math.cos(sim.footHeading) * 7.5,
+          );
+          _camLook.set(
+            sim.footX + Math.sin(sim.footHeading) * 1.8,
+            1.25,
+            sim.footZ + Math.cos(sim.footHeading) * 1.8,
+          );
+          camera.position.lerp(_camDesired, camLerp(1 - Math.exp(-7 * dt)));
+          camera.lookAt(_camLook);
+        } else if (sim.cameraMode === 'cab') {
           const off = spec.cabViewOffset;
           const worldX = playerState.x + off.x * -cosH + off.z * sinH;
           const worldZ = playerState.z + off.x * sinH + off.z * cosH;
@@ -1528,9 +1758,11 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
             baysCompleted: Array.from(sim.baysCompleted),
             parking: parkingStatus,
             cameraMode: sim.cameraMode,
-            playerX: playerState.x,
-            playerZ: playerState.z,
-            playerHeading: playerState.heading,
+            playerX: sim.onFoot ? sim.footX : playerState.x,
+            playerZ: sim.onFoot ? sim.footZ : playerState.z,
+            playerHeading: sim.onFoot ? sim.footHeading : playerState.heading,
+            onFoot: sim.onFoot,
+            nearbyVehicleName: sim.nearbyVehicleId ? VEHICLE_SPECS[sim.nearbyVehicleId].name : null,
             trafficDots: trafficStates.map((t) => ({ x: t.x, z: t.z, kind: t.kind })),
             trailerDots: sim.worldTrailers.map((tr) => ({ x: tr.x, z: tr.z, attached: tr.attached })),
           });

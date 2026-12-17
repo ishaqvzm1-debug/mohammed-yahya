@@ -441,6 +441,22 @@ export function buildSimulationWorld(
     emissiveIntensity: 0.9,
     roughness: 0.25,
   });
+  const ruralWallMat = new THREE.MeshStandardMaterial({ color: 0xd4a72c, roughness: 0.82 });
+  const ruralRoofMat = new THREE.MeshStandardMaterial({ color: 0x9f4330, roughness: 0.76 });
+  const ruralWindowMat = new THREE.MeshStandardMaterial({
+    color: 0x7db7c7,
+    emissive: 0x173a48,
+    emissiveIntensity: 0.25,
+    metalness: 0.18,
+    roughness: 0.25,
+  });
+  const ruralDoorMat = new THREE.MeshStandardMaterial({ color: 0x713b2b, roughness: 0.74 });
+  const ruralTrimMat = new THREE.MeshStandardMaterial({ color: 0xe9d59a, roughness: 0.78 });
+  const ruralRoofGeo = new THREE.ConeGeometry(5.6, 2.8, 4);
+  ruralRoofGeo.rotateY(Math.PI / 4);
+  const ruralWindowGeo = new THREE.BoxGeometry(1.35, 1.05, 0.12);
+  const ruralDoorGeo = new THREE.BoxGeometry(1.05, 2.25, 0.14);
+  const ruralPorchGeo = new THREE.BoxGeometry(3.9, 0.2, 1.4);
 
   // Depot Warehouse Canopy Roof
   const depotRoof = new THREE.Mesh(new THREE.BoxGeometry(24, 0.55, 36), roofDarkMat);
@@ -510,13 +526,46 @@ export function buildSimulationWorld(
       continue;
     }
 
-    const mat = col.id.startsWith('wh_') ? warehouseSteelMat : buildingWallMat;
+    const isRuralHouse = col.id.startsWith('rural_house');
+    const mat = col.id.startsWith('wh_')
+      ? warehouseSteelMat
+      : isRuralHouse
+        ? ruralWallMat
+        : buildingWallMat;
     const bMesh = new THREE.Mesh(new THREE.BoxGeometry(w, col.height, d), mat);
     bMesh.position.set(col.x, col.height * 0.5 + 0.02, col.z);
     bMesh.castShadow = true;
     bMesh.receiveShadow = true;
     scene.add(bMesh);
     collidableMeshes.push(bMesh);
+
+    if (isRuralHouse) {
+      const roof = new THREE.Mesh(ruralRoofGeo, ruralRoofMat);
+      roof.position.set(col.x, col.height + 1.35, col.z);
+      roof.castShadow = true;
+      scene.add(roof);
+
+      const porch = new THREE.Mesh(ruralPorchGeo, ruralTrimMat);
+      porch.position.set(col.x, 2.9, col.z + col.halfD + 0.5);
+      porch.castShadow = true;
+      scene.add(porch);
+
+      const door = new THREE.Mesh(ruralDoorGeo, ruralDoorMat);
+      door.position.set(col.x, 1.15, col.z + col.halfD + 0.1);
+      scene.add(door);
+
+      for (const side of [-1, 1]) {
+        const window = new THREE.Mesh(ruralWindowGeo, ruralWindowMat);
+        window.position.set(col.x + side * 2.25, 2.45, col.z + col.halfD + 0.09);
+        scene.add(window);
+
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.8, 0.16), ruralTrimMat);
+        post.position.set(col.x + side * 1.55, 1.42, col.z + col.halfD + 1.05);
+        post.castShadow = true;
+        scene.add(post);
+      }
+      continue;
+    }
 
     if (col.kind === 'building' && !col.id.startsWith('wh_')) {
       const cornice = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.45, d + 0.4), roofDarkMat);
@@ -596,6 +645,8 @@ export function buildSimulationWorld(
     [198, -140], [198, -80], [198, -20], [198, 40], [198, 100], [198, 160], [198, 198],
     [140, 198], [80, 198], [0, 198], [-60, 198], [-120, 198], [-198, 198],
     [-198, 140], [-198, 80], [-198, 20], [-198, -40], [-198, -100], [-198, -150],
+    [218, -170], [218, -110], [218, -52], [218, 52], [218, 110], [218, 170],
+    [320, -170], [320, -110], [320, -52], [320, 52], [320, 110], [320, 170],
   ];
 
   const trunkGeo = new THREE.CylinderGeometry(0.22, 0.36, 8.2, 8);
