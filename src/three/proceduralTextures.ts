@@ -21,6 +21,33 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+export function createGravelTexture(maxAniso: number): THREE.CanvasTexture {
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size, size);
+  ctx.fillStyle = '#5b5549';
+  ctx.fillRect(0, 0, size, size);
+
+  let seed = 24681357;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < 5200; i++) {
+    const value = 66 + Math.floor(rand() * 70);
+    const tint = Math.floor(rand() * 16);
+    ctx.fillStyle = `rgb(${value + tint},${value + Math.floor(tint * 0.8)},${value})`;
+    const radius = 0.5 + rand() * 1.8;
+    ctx.fillRect(rand() * size, rand() * size, radius, radius);
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(16, 16);
+  texture.anisotropy = maxAniso;
+  return texture;
+}
+
 export function createAsphaltTextures(maxAniso: number): {
   map: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;

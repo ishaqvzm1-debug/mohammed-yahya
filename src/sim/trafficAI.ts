@@ -1,6 +1,26 @@
 import type { TrafficKind, TrafficVehicleState, TrafficWaypoint, VehiclePhysicsState } from './types';
 import { TRAFFIC_ROUTES } from './worldData';
 
+export const TRAFFIC_SIGNAL_INTERSECTIONS = [
+  { x: 32, z: 50 },
+  { x: 32, z: -84 },
+  { x: 32, z: 118 },
+  { x: -104, z: 50 },
+] as const;
+
+type SignalAxis = 'ns' | 'ew';
+type SignalState = 'red' | 'amber' | 'green';
+
+export function getTrafficSignalState(axis: SignalAxis, timeSeconds: number): SignalState {
+  const phase = ((timeSeconds % 34) + 34) % 34;
+  if (phase < 12) return axis === 'ns' ? 'green' : 'red';
+  if (phase < 15) return axis === 'ns' ? 'amber' : 'red';
+  if (phase < 16) return 'red';
+  if (phase < 28) return axis === 'ew' ? 'green' : 'red';
+  if (phase < 31) return axis === 'ew' ? 'amber' : 'red';
+  return 'red';
+}
+
 interface TrafficBlueprint {
   kind: TrafficKind;
   length: number;
@@ -15,6 +35,9 @@ const TRAFFIC_BLUEPRINTS: TrafficBlueprint[] = [
   { kind: 'city_bus', length: 10.2, width: 2.52, colors: [0x1d4e89, 0x2b7a78] },
   { kind: 'box_truck', length: 7.2, width: 2.4, colors: [0xe6e8ec, 0x3d5a80] },
   { kind: 'semi_tractor', length: 6.8, width: 2.5, colors: [0x6c757d, 0x212529, 0x8d1b1b] },
+  { kind: 'police', length: 4.8, width: 1.95, colors: [0xf4f5f6] },
+  { kind: 'ambulance', length: 6.2, width: 2.2, colors: [0xf4f5f6] },
+  { kind: 'fire_engine', length: 7.8, width: 2.45, colors: [0xc62828] },
 ];
 
 export function createInitialTraffic(routes: TrafficWaypoint[][] = TRAFFIC_ROUTES): TrafficVehicleState[] {
@@ -60,6 +83,9 @@ export function createInitialTraffic(routes: TrafficWaypoint[][] = TRAFFIC_ROUTE
     // Old Quarter Narrow Connector
     { routeIdx: 7, wpIdx: 0, kind: 'sedan', colorIdx: 0 },
     { routeIdx: 7, wpIdx: 2, kind: 'taxi', colorIdx: 0 },
+    { routeIdx: 7, wpIdx: 1, kind: 'police', colorIdx: 0 },
+    { routeIdx: 7, wpIdx: 3, kind: 'ambulance', colorIdx: 0 },
+    { routeIdx: 6, wpIdx: 3, kind: 'fire_engine', colorIdx: 0 },
   ];
 
   for (let i = 0; i < spawnSchedule.length; i++) {
@@ -105,6 +131,7 @@ export function stepTrafficAI(
   player: Pick<VehiclePhysicsState, 'x' | 'z'> | null,
   dt: number,
   routes: TrafficWaypoint[][] = TRAFFIC_ROUTES,
+  timeSeconds = 0,
 ): void {
   const safeDt = Math.min(Math.max(dt, 0.0001), 0.05);
 
@@ -139,6 +166,21 @@ export function stepTrafficAI(
     const fwdX = Math.sin(tv.heading);
     const fwdZ = Math.cos(tv.heading);
     const lookAheadDist = tv.length * 0.5 + 11.5;
+
+    for (const intersection of TRAFFIC_SIGNAL_INTERSECTIONS) {
+      const toX = intersection.x - tv.x;
+      const toZ = intersection.z - tv.z;
+      const ahead = toX * fwdX + toZ * fwdZ;
+      const across = Math.abs(toX * -fwdZ + toZ * fwdX);
+      if (ahead <= 0 || ahead > 30 || across > 15) continue;
+
+      const axis: SignalAxis = Math.abs(fwdX) > Math.abs(fwdZ) ? 'ew' : 'ns';
+      if (getTrafficSignalState(axis, timeSeconds) !== 'green') {
+        const stoppingDistance = ahead - 10.5;
+        const signalSpeed = stoppingDistance <= 0 ? 0 : Math.sqrt(15 * stoppingDistance);
+        desiredSpeed = Math.min(desiredSpeed, signalSpeed);
+      }
+    }
 
     let blocked = false;
     let closeBlocked = false;

@@ -24,7 +24,7 @@ import {
   toggleWorldTrailerCoupling,
 } from './vehiclePhysics';
 import { VEHICLE_SPECS } from './vehicles';
-import { PARKING_BAYS, WORLD_COLLIDERS } from './worldData';
+import { getZoneName, PARKING_BAYS, WORLD_COLLIDERS } from './worldData';
 
 test('manual gearbox shifts sequentially across R, N, 1..6 and guards Reverse at speed', () => {
   const spec = VEHICLE_SPECS.auman_8x4;
@@ -49,6 +49,19 @@ test('manual gearbox shifts sequentially across R, N, 1..6 and guards Reverse at
   const blockedRev = shiftGearDown(gb, 6.0, spec);
   assert.equal(blockedRev.shifted, false);
   assert.equal(blockedRev.next.gear, 'N');
+});
+
+test('engine-off vehicle ignores throttle and keeps engine stopped', () => {
+  const spec = VEHICLE_SPECS.auman_8x4;
+  const state = createInitialVehicleState(spec, { x: 0, z: 0, heading: 0 }, true, false);
+  state.engineOn = false;
+  state.gearbox.gear = 1;
+
+  stepVehiclePhysics(state, spec, { throttle: 1, brake: 0, steer: 0, clutch: 0, handbrake: false }, 0.05);
+
+  assert.equal(state.forwardSpeed, 0);
+  assert.equal(state.gearbox.rpm, 0);
+  assert.equal(state.gearbox.stalled, false);
 });
 
 test('automatic transmission selects D/R/N and shifts gears automatically', () => {
@@ -197,6 +210,45 @@ test('traffic AI includes diverse vehicle kinds and brakes behind player obstacl
   }
   assert.ok(lead.speed < initialSpeed * 0.3, 'Traffic should brake smoothly when player blocks lane');
   assert.equal(lead.braking, true);
+});
+
+test('traffic fleet includes police, ambulance, and fire response vehicles', () => {
+  const kinds = new Set(createInitialTraffic().map((vehicle) => vehicle.kind));
+  assert.ok(kinds.has('police'));
+  assert.ok(kinds.has('ambulance'));
+  assert.ok(kinds.has('fire_engine'));
+});
+
+test('traffic AI brakes at red signals and proceeds when the signal turns green', () => {
+  const route = [[
+    { x: 32, z: 20, speedLimitMs: 12 },
+    { x: 32, z: 100, speedLimitMs: 12 },
+  ]];
+  const makeCar = () => ({
+    id: 'signal-test', kind: 'sedan' as const, colorHex: 0xffffff,
+    routeIndex: 0, waypointIndex: 1, x: 32, z: 40, heading: 0,
+    speed: 8, targetSpeed: 12, wheelSpin: 0, length: 4.5, width: 1.85,
+    braking: false, honkingTimer: 0,
+  });
+
+  const redLightCar = makeCar();
+  stepTrafficAI([redLightCar], null, 0.05, route, 16);
+  assert.equal(redLightCar.targetSpeed, 0);
+  assert.ok(redLightCar.speed < 8);
+  assert.equal(redLightCar.braking, true);
+
+  const greenLightCar = makeCar();
+  stepTrafficAI([greenLightCar], null, 0.05, route, 0);
+  assert.equal(greenLightCar.targetSpeed, 12);
+  assert.ok(greenLightCar.speed > 8);
+});
+
+test('expanded east map boundary includes the off-road circuit', () => {
+  const spec = VEHICLE_SPECS.auman_8x4;
+  const state = createInitialVehicleState(spec, { x: 300, z: 0, heading: 0 }, true, false);
+  stepVehiclePhysics(state, spec, { throttle: 0, brake: 0, steer: 0, clutch: 0, handbrake: false }, 0.05);
+  assert.equal(state.x, 300);
+  assert.equal(getZoneName(300, 0), 'EAST OFF-ROAD CIRCUIT');
 });
 
 test('8x4 tractor spawns with coupled trailer that articulates on turns, decouples, and collides cleanly', () => {

@@ -14,6 +14,7 @@ export interface VehicleRig {
   steerPivots: THREE.Group[];
   steerRatios: number[];
   wheelMeshes: THREE.Object3D[];
+  wiperPivots?: THREE.Group[];
   brakeLightMat: THREE.MeshStandardMaterial;
   headlightMat: THREE.MeshStandardMaterial;
   roofLightMat?: THREE.MeshStandardMaterial;
@@ -73,6 +74,30 @@ function addContactShadow(root: THREE.Group, width: number, length: number, shad
   plane.rotation.x = -Math.PI / 2;
   plane.position.y = 0.02;
   root.add(plane);
+}
+
+function addWindshieldWipers(
+  bodyGroup: THREE.Group,
+  glassWidth: number,
+  pivotY: number,
+  pivotZ: number,
+  wiperMat: THREE.Material,
+): THREE.Group[] {
+  const pivots: THREE.Group[] = [];
+  const armLength = glassWidth * 0.39;
+  for (const side of [-1, 1]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * glassWidth * 0.15, pivotY, pivotZ);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(armLength, 0.045, 0.04), wiperMat);
+    arm.position.x = side * armLength * 0.46;
+    pivot.add(arm);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(armLength * 0.3, 0.07, 0.06), wiperMat);
+    blade.position.x = side * armLength * 0.91;
+    pivot.add(blade);
+    bodyGroup.add(pivot);
+    pivots.push(pivot);
+  }
+  return pivots;
 }
 
 export function buildPlayerVehicleRig(
@@ -257,6 +282,7 @@ function buildAumanGalaxy8x4(
   windshield.position.set(0, 2.78, 3.47);
   windshield.rotation.x = -0.14;
   bodyGroup.add(windshield);
+  const wiperPivots = addWindshieldWipers(bodyGroup, 1.8, 2.34, 3.54, obsidianTrim);
 
   // Side cab windows
   for (const sx of [-1.2, 1.2]) {
@@ -423,6 +449,7 @@ function buildAumanGalaxy8x4(
     steerPivots,
     steerRatios,
     wheelMeshes,
+    wiperPivots,
     brakeLightMat,
     headlightMat,
     roofLightMat,
@@ -470,6 +497,12 @@ function buildSportCoupe(spec: VehicleSpec, shadowTex: THREE.Texture): VehicleRi
   cabin.castShadow = true;
   bodyGroup.add(cabin);
 
+  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.38, 0.06), glassMat);
+  windshield.position.set(0, 1.16, 0.89);
+  windshield.rotation.x = -0.24;
+  bodyGroup.add(windshield);
+  const wiperPivots = addWindshieldWipers(bodyGroup, 1.45, 0.97, 0.94, carbonMat);
+
   const roof = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.08, 1.45), paintMat);
   roof.position.set(0, 1.28, -0.25);
   bodyGroup.add(roof);
@@ -511,7 +544,7 @@ function buildSportCoupe(spec: VehicleSpec, shadowTex: THREE.Texture): VehicleRi
     }
   });
 
-  return { root, bodyGroup, steerPivots, steerRatios, wheelMeshes, brakeLightMat, headlightMat };
+  return { root, bodyGroup, steerPivots, steerRatios, wheelMeshes, wiperPivots, brakeLightMat, headlightMat };
 }
 
 function buildCityBus(spec: VehicleSpec, shadowTex: THREE.Texture): VehicleRig {
@@ -557,6 +590,7 @@ function buildCityBus(spec: VehicleSpec, shadowTex: THREE.Texture): VehicleRig {
   windowBand.position.set(0, 2.1, 0);
   windowBand.castShadow = true;
   bodyGroup.add(windowBand);
+  const wiperPivots = addWindshieldWipers(bodyGroup, 2.0, 1.58, 5.13, darkTrim);
 
   const roof = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.32, 10.18), roofWhite);
   roof.position.set(0, 2.82, 0);
@@ -604,7 +638,7 @@ function buildCityBus(spec: VehicleSpec, shadowTex: THREE.Texture): VehicleRig {
     }
   });
 
-  return { root, bodyGroup, steerPivots, steerRatios, wheelMeshes, brakeLightMat, headlightMat };
+  return { root, bodyGroup, steerPivots, steerRatios, wheelMeshes, wiperPivots, brakeLightMat, headlightMat };
 }
 
 function buildBoxTruck(spec: VehicleSpec, maxAniso: number, shadowTex: THREE.Texture): VehicleRig {
@@ -636,6 +670,7 @@ function buildBoxTruck(spec: VehicleSpec, maxAniso: number, shadowTex: THREE.Tex
   const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.04, 0.78, 0.08), glassMat);
   windshield.position.set(0, 2.25, 3.34);
   bodyGroup.add(windshield);
+  const wiperPivots = addWindshieldWipers(bodyGroup, 1.9, 1.9, 3.4, chassisMat);
 
   const cargoBox = new THREE.Mesh(new THREE.BoxGeometry(2.42, 2.38, 4.95), cargoMat);
   cargoBox.position.set(0, 2.18, -1.18);
@@ -673,13 +708,14 @@ function buildBoxTruck(spec: VehicleSpec, maxAniso: number, shadowTex: THREE.Tex
     }
   });
 
-  return { root, bodyGroup, steerPivots, steerRatios, wheelMeshes, brakeLightMat, headlightMat };
+  return { root, bodyGroup, steerPivots, steerRatios, wheelMeshes, wiperPivots, brakeLightMat, headlightMat };
 }
 
 export interface TrafficMeshHandle {
   root: THREE.Group;
   wheels: THREE.Object3D[];
   brakeMat: THREE.MeshStandardMaterial;
+  emergencyLights: THREE.MeshStandardMaterial[];
 }
 
 export function buildTrafficVehicleMesh(
@@ -697,13 +733,80 @@ export function buildTrafficVehicleMesh(
   const tireMat = new THREE.MeshStandardMaterial({ color: 0x17191e, roughness: 0.88 });
   const headMat = new THREE.MeshStandardMaterial({ color: 0xfef9c3, emissive: 0xfef08a, emissiveIntensity: 1.8 });
   const brakeMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, emissive: 0xef4444, emissiveIntensity: 0.45 });
+  const emergencyLights: THREE.MeshStandardMaterial[] = [];
 
   let length = 4.4;
   let width = 1.85;
   let wheelRadius = 0.35;
   let axleZ = [1.35, -1.35];
 
-  if (kind === 'city_bus') {
+  if (kind === 'ambulance' || kind === 'fire_engine') {
+    const isFireEngine = kind === 'fire_engine';
+    length = isFireEngine ? 7.8 : 6.2;
+    width = isFireEngine ? 2.45 : 2.2;
+    wheelRadius = isFireEngine ? 0.45 : 0.4;
+    axleZ = isFireEngine ? [2.65, -2.35] : [1.95, -1.85];
+    addContactShadow(root, width, length, shadowTex);
+
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(width * 0.9, 0.36, length * 0.92), darkMat);
+    chassis.position.set(0, 0.58, 0);
+    root.add(chassis);
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(width, 0.82, length * 0.88), bodyMat);
+    lower.position.set(0, 1.08, -0.05);
+    lower.castShadow = true;
+    root.add(lower);
+
+    const cab = new THREE.Mesh(
+      new THREE.BoxGeometry(width * 0.9, 1.25, isFireEngine ? 2.15 : 2.05),
+      bodyMat,
+    );
+    cab.position.set(0, 1.88, length * 0.29);
+    cab.castShadow = true;
+    root.add(cab);
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(width * 0.78, 0.67, 0.08), glassMat);
+    windshield.position.set(0, 2.08, length * 0.29 + 1.08);
+    windshield.rotation.x = -0.12;
+    root.add(windshield);
+    for (const side of [-1, 1]) {
+      const sideWindow = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.62, 1.18), glassMat);
+      sideWindow.position.set(side * (width * 0.46), 2.05, length * 0.29);
+      root.add(sideWindow);
+
+      const stripe = new THREE.Mesh(
+        new THREE.BoxGeometry(0.045, 0.22, length * 0.72),
+        new THREE.MeshStandardMaterial({
+          color: isFireEngine ? 0xfacc15 : 0xdc2626,
+          emissive: isFireEngine ? 0x8a5b00 : 0x7f1d1d,
+          emissiveIntensity: 0.35,
+          metalness: 0.25,
+          roughness: 0.42,
+        }),
+      );
+      stripe.position.set(side * (width * 0.5 + 0.015), 1.2, -0.25);
+      root.add(stripe);
+
+      if (isFireEngine) {
+        for (const z of [-2.0, -0.8, 0.4]) {
+          const compartment = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.38, 0.86), rimMat);
+          compartment.position.set(side * (width * 0.5 + 0.02), 1.48, z);
+          root.add(compartment);
+        }
+      } else {
+        const crossVertical = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.62, 0.16), new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: 0x7f1d1d, emissiveIntensity: 0.3 }));
+        const crossHorizontal = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.62), crossVertical.material);
+        crossVertical.position.set(side * (width * 0.5 + 0.03), 1.56, -0.62);
+        crossHorizontal.position.set(side * (width * 0.5 + 0.03), 1.56, -0.62);
+        root.add(crossVertical, crossHorizontal);
+      }
+    }
+
+    const roof = new THREE.Mesh(
+      new THREE.BoxGeometry(width * 0.82, 0.12, isFireEngine ? 3.8 : 2.2),
+      darkMat,
+    );
+    roof.position.set(0, 2.57, isFireEngine ? -0.35 : 0.15);
+    root.add(roof);
+  } else if (kind === 'city_bus') {
     length = 10.0;
     width = 2.48;
     wheelRadius = 0.48;
@@ -759,6 +862,11 @@ export function buildTrafficVehicleMesh(
     root.add(win);
   } else {
     // sedan, taxi, sport
+    if (kind === 'police') {
+      length = 4.8;
+      width = 1.95;
+      axleZ = [1.45, -1.45];
+    }
     addContactShadow(root, width, length, shadowTex);
     const body = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.62, 4.3), bodyMat);
     body.position.set(0, 0.62, 0);
@@ -768,6 +876,38 @@ export function buildTrafficVehicleMesh(
     const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.52, 2.1), glassMat);
     cabin.position.set(0, 1.15, -0.15);
     root.add(cabin);
+
+    const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.39, 0.06), glassMat);
+    frontGlass.position.set(0, 1.18, 0.91);
+    frontGlass.rotation.x = -0.24;
+    root.add(frontGlass);
+    const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.34, 0.06), glassMat);
+    rearGlass.position.set(0, 1.17, -1.18);
+    rearGlass.rotation.x = 0.2;
+    root.add(rearGlass);
+    for (const side of [-1, 1]) {
+      for (const z of [-0.62, 0.26]) {
+        const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.3, 0.72), glassMat);
+        sideGlass.position.set(side * 0.78, 1.18, z);
+        root.add(sideGlass);
+      }
+      const mirrorStem = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.32), darkMat);
+      mirrorStem.position.set(side * 0.98, 1.05, 0.9);
+      root.add(mirrorStem);
+      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.18), darkMat);
+      mirror.position.set(side * 1.02, 1.14, 1.04);
+      root.add(mirror);
+    }
+
+    const bumperFront = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.15, 0.16), darkMat);
+    bumperFront.position.set(0, 0.37, 2.17);
+    root.add(bumperFront);
+    const bumperRear = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.15, 0.16), darkMat);
+    bumperRear.position.set(0, 0.37, -2.17);
+    root.add(bumperRear);
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.25, 0.055), darkMat);
+    grille.position.set(0, 0.65, 2.17);
+    root.add(grille);
 
     const roof = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.08, 1.4), bodyMat);
     roof.position.set(0, 1.42, -0.18);
@@ -781,6 +921,33 @@ export function buildTrafficVehicleMesh(
       sign.position.set(0, 1.54, 0.05);
       root.add(sign);
     }
+
+    if (kind === 'police') {
+      const doorPanelMat = new THREE.MeshStandardMaterial({ color: 0x18202b, metalness: 0.3, roughness: 0.45 });
+      const badgeMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, emissive: 0x1d4ed8, emissiveIntensity: 0.25 });
+      for (const side of [-1, 1]) {
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.38, 1.25), doorPanelMat);
+        panel.position.set(side * 0.93, 0.7, -0.05);
+        root.add(panel);
+        const badge = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.24, 0.28), badgeMat);
+        badge.position.set(side * 0.96, 0.74, -0.08);
+        root.add(badge);
+      }
+    }
+  }
+
+  if (kind === 'police' || kind === 'ambulance' || kind === 'fire_engine') {
+    const barBase = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.08, 0.28), darkMat);
+    barBase.position.set(0, kind === 'police' ? 1.5 : 2.68, kind === 'police' ? -0.1 : 0.15);
+    root.add(barBase);
+    const redLight = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.25 });
+    const blueLight = new THREE.MeshStandardMaterial({ color: 0x3b82f6, emissive: 0x3b82f6, emissiveIntensity: 0.25 });
+    const redBeacon = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.16, 0.3), redLight);
+    redBeacon.position.set(-0.25, barBase.position.y + 0.1, barBase.position.z);
+    const blueBeacon = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.16, 0.3), blueLight);
+    blueBeacon.position.set(0.25, barBase.position.y + 0.1, barBase.position.z);
+    root.add(redBeacon, blueBeacon);
+    emergencyLights.push(redLight, blueLight);
   }
 
   const lightZ = length * 0.48;
@@ -803,7 +970,7 @@ export function buildTrafficVehicleMesh(
     }
   }
 
-  return { root, wheels, brakeMat };
+  return { root, wheels, brakeMat, emergencyLights };
 }
 
 export interface SemiTrailerRig {

@@ -1,6 +1,6 @@
 import type { ParkingBay, TrafficWaypoint, TrailerLivery, TrailerVariant, WorldBoxCollider } from './types';
 
-export const WORLD_HALF_EXTENT = 240;
+export const WORLD_HALF_EXTENT = 340;
 
 export interface SidewalkIsland {
   x: number;
@@ -315,6 +315,7 @@ export const TRAFFIC_ROUTES: TrafficWaypoint[][] = [
 ];
 
 export function getZoneName(x: number, z: number): string {
+  if (x > 205 && x < 336 && Math.abs(z) < 236) return 'EAST OFF-ROAD CIRCUIT';
   if (x > 16 && x < 48) return 'GRAND N-S 3-LANE HIGHWAY';
   if (z > 34 && z < 66) return 'GRAND E-W 3-LANE EXPRESSWAY';
   if (x < -10 && x > -80 && z > -42 && z < 32) return 'GALAXY FREIGHT DEPOT';

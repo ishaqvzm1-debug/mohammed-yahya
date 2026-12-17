@@ -159,6 +159,8 @@ export function createInitialVehicleState(
     roll: 0,
     rollVel: 0,
     gearbox: createInitialGearbox(spec, autoClutch),
+    engineOn: true,
+    turnSignal: 'off',
     handbrake: false,
     braking: false,
     throttleInput: 0,
@@ -446,7 +448,8 @@ export function stepVehiclePhysics(
   const safeDt = Math.min(Math.max(dt, 0.0001), 0.05);
   state.lastCollisionImpulse = 0;
 
-  state.throttleInput = inputs.throttle;
+  const throttle = state.engineOn ? inputs.throttle : 0;
+  state.throttleInput = throttle;
   state.braking = inputs.brake > 0.05 || state.handbrake;
 
   // 1. Decompose world velocity into vehicle local frame
@@ -470,17 +473,23 @@ export function stepVehiclePhysics(
     state.gearbox,
     spec,
     vForward,
-    inputs.throttle,
+    throttle,
     inputs.clutch,
     safeDt,
   );
   state.gearbox = drivetrain.gearbox;
+  if (!state.engineOn) {
+    state.gearbox.rpm = 0;
+    state.gearbox.stalled = false;
+    drivetrain.engineBrakeForceN = 0;
+  }
 
   const attachedTrailer = state.trailer && state.trailer.attached ? state.trailer : null;
   const effectiveMass = spec.massKg + (attachedTrailer ? attachedTrailer.massKg * 0.72 : 0);
 
   // 4. Longitudinal forces (Drive + Engine Braking + Service Brakes + Handbrake + Aero/Rolling)
-  let totalLongForce = drivetrain.driveForceN + drivetrain.engineBrakeForceN;
+  let totalLongForce =
+    (state.engineOn ? drivetrain.driveForceN : 0) + drivetrain.engineBrakeForceN;
 
   if (Math.abs(vForward) > 0.01) {
     const rollRes = spec.rollingResistance + (attachedTrailer ? 420 : 0);

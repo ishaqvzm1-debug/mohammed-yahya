@@ -22,8 +22,11 @@ import type {
   TrailerLivery,
   TrailerState,
   TrailerVariant,
+  TimeOfDay,
+  TurnSignal,
   VehicleId,
   VehiclePhysicsState,
+  Weather,
 } from '../sim/types';
 import {
   HERO_SPAWN,
@@ -62,6 +65,8 @@ export interface GameController {
   toggleHandbrake: () => void;
   toggleAutoClutch: () => void;
   toggleAutomaticTransmission: () => void;
+  toggleEngine: () => void;
+  setTurnSignal: (signal: TurnSignal) => void;
   toggleLights: () => void;
   toggleTrailer: () => void;
   customizeTrailer: (variant: TrailerVariant, livery: TrailerLivery) => void;
@@ -78,6 +83,8 @@ export interface GameController {
 interface GameCanvasProps {
   phase: GamePhase;
   selectedVehicle: VehicleId;
+  timeOfDay: TimeOfDay;
+  weather: Weather;
   customCamera: CustomCameraSettings;
   onCustomCameraChange: (next: CustomCameraSettings) => void;
   onHudUpdate: (snapshot: HudSnapshot) => void;
@@ -110,12 +117,126 @@ interface ParticleSlot {
   isSpark: boolean;
 }
 
+interface SignalLamps {
+  left: THREE.MeshStandardMaterial;
+  right: THREE.MeshStandardMaterial;
+  dispose: () => void;
+}
+
+function addSignalLamps(rig: VehicleRig, width: number, length: number): SignalLamps {
+  const geometry = new THREE.SphereGeometry(0.11, 10, 8);
+  const left = new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.08 });
+  const right = left.clone();
+  for (const [side, material] of [[1, left], [-1, right]] as const) {
+    for (const z of [length * 0.43, -length * 0.43]) {
+      const lamp = new THREE.Mesh(geometry, material);
+      lamp.position.set(side * width * 0.47, 0.88, z);
+      rig.root.add(lamp);
+    }
+  }
+  return {
+    left,
+    right,
+    dispose: () => {
+      geometry.dispose();
+      left.dispose();
+      right.dispose();
+    },
+  };
+}
+
+interface WeatherEffects {
+  setWeather: (weather: Weather) => void;
+  update: (dt: number, x: number, z: number) => void;
+  dispose: () => void;
+}
+
+function createWeatherEffects(scene: THREE.Scene): WeatherEffects {
+  const rainCount = 180;
+  const rainPositions = new Float32Array(rainCount * 6);
+  const resetRain = (index: number, initial: boolean) => {
+    const offset = index * 6;
+    const x = (Math.random() - 0.5) * 44;
+    const y = initial ? Math.random() * 22 : 18 + Math.random() * 8;
+    const z = (Math.random() - 0.5) * 44;
+    rainPositions.set([x, y, z, x - 0.08, y - 0.72, z], offset);
+  };
+  for (let i = 0; i < rainCount; i++) resetRain(i, true);
+  const rainGeometry = new THREE.BufferGeometry();
+  rainGeometry.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+  const rainMaterial = new THREE.LineBasicMaterial({ color: 0xcbdff2, transparent: true, opacity: 0.5 });
+  const rain = new THREE.LineSegments(rainGeometry, rainMaterial);
+  rain.visible = false;
+  scene.add(rain);
+
+  const snowCount = 220;
+  const snowPositions = new Float32Array(snowCount * 3);
+  const resetSnow = (index: number, initial: boolean) => {
+    const offset = index * 3;
+    snowPositions[offset] = (Math.random() - 0.5) * 44;
+    snowPositions[offset + 1] = initial ? Math.random() * 22 : 18 + Math.random() * 8;
+    snowPositions[offset + 2] = (Math.random() - 0.5) * 44;
+  };
+  for (let i = 0; i < snowCount; i++) resetSnow(i, true);
+  const snowGeometry = new THREE.BufferGeometry();
+  snowGeometry.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
+  const snowMaterial = new THREE.PointsMaterial({
+    color: 0xf1f5f9,
+    size: 0.15,
+    transparent: true,
+    opacity: 0.86,
+    depthWrite: false,
+  });
+  const snow = new THREE.Points(snowGeometry, snowMaterial);
+  snow.visible = false;
+  scene.add(snow);
+
+  let weather: Weather = 'clear';
+  return {
+    setWeather: (nextWeather) => {
+      weather = nextWeather;
+      rain.visible = weather === 'rain' || weather === 'storm';
+      snow.visible = weather === 'snow';
+      rainMaterial.opacity = weather === 'storm' ? 0.72 : 0.5;
+      rainMaterial.color.setHex(weather === 'storm' ? 0x9caec2 : 0xcbdff2);
+    },
+    update: (dt, x, z) => {
+      rain.position.set(x, 0, z);
+      snow.position.set(x, 0, z);
+      const rainSpeed = weather === 'storm' ? 34 : 24;
+      for (let i = 0; i < rainCount; i++) {
+        const offset = i * 6;
+        rainPositions[offset + 1] -= rainSpeed * dt;
+        if (rainPositions[offset + 1] < 0) resetRain(i, false);
+        else rainPositions[offset + 4] = rainPositions[offset + 1] - 0.72;
+      }
+      (rainGeometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      for (let i = 0; i < snowCount; i++) {
+        const offset = i * 3;
+        snowPositions[offset + 1] -= 2.3 * dt;
+        snowPositions[offset] += Math.sin(performance.now() * 0.0007 + i) * dt * 0.45;
+        if (snowPositions[offset + 1] < 0) resetSnow(i, false);
+      }
+      (snowGeometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    },
+    dispose: () => {
+      rainGeometry.dispose();
+      rainMaterial.dispose();
+      snowGeometry.dispose();
+      snowMaterial.dispose();
+      scene.remove(rain, snow);
+    },
+  };
+}
+
 const PARTICLE_POOL_SIZE = 48;
 
 export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function GameCanvas(
   {
     phase,
     selectedVehicle,
+    timeOfDay,
+    weather,
     customCamera,
     onCustomCameraChange,
     onHudUpdate,
@@ -133,6 +254,8 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
 
   const customCamRef = useRef<CustomCameraSettings>(customCamera);
   customCamRef.current = customCamera;
+  const environmentRef = useRef({ timeOfDay, weather });
+  environmentRef.current = { timeOfDay, weather };
 
   const callbacksRef = useRef({
     onCustomCameraChange,
@@ -188,6 +311,15 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
     if (!sim) return;
     sim.shiftNotice = 'Press and hold the clutch to shift gears';
     sim.shiftNoticeTimer = 2;
+  };
+
+  const toggleEngine = () => {
+    const sim = simRef.current;
+    if (!sim) return;
+    const state = sim.playerState;
+    state.engineOn = !state.engineOn;
+    state.gearbox.stalled = false;
+    state.gearbox.rpm = state.engineOn ? VEHICLE_SPECS[sim.vehicleId].idleRpm : 0;
   };
 
   useImperativeHandle(ref, () => ({
@@ -300,6 +432,10 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
       if (!sim) return;
       sim.playerState.gearbox.automaticTransmission =
         !sim.playerState.gearbox.automaticTransmission;
+    },
+    toggleEngine,
+    setTurnSignal: (signal) => {
+      if (simRef.current) simRef.current.playerState.turnSignal = signal;
     },
     toggleLights: () => {
       const sim = simRef.current;
@@ -526,6 +662,8 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const shadowTex = createContactShadowTexture();
     const world = buildSimulationWorld(scene, maxAniso, isSoftwareGl);
+    const weatherEffects = createWeatherEffects(scene);
+    let activeEnvironment = '';
 
     // 2. Player Vehicle Rig & Persistent World Trailer Fleet
     let currentVehicleId: VehicleId = selectedVehicle;
@@ -556,6 +694,11 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
       VEHICLE_SPECS[currentVehicleId],
       maxAniso,
       shadowTex,
+    );
+    let signalLamps = addSignalLamps(
+      playerRig,
+      VEHICLE_SPECS[currentVehicleId].width,
+      VEHICLE_SPECS[currentVehicleId].length,
     );
     playerRig.root.position.set(playerState.x, 0, playerState.z);
     playerRig.root.rotation.y = playerState.heading;
@@ -693,6 +836,8 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
       playerState.distanceDrivenM = prevDist;
       playerState.damageCount = prevDamage;
       playerRig = buildPlayerVehicleRig(nextId, VEHICLE_SPECS[nextId], maxAniso, shadowTex);
+      signalLamps.dispose();
+      signalLamps = addSignalLamps(playerRig, VEHICLE_SPECS[nextId].width, VEHICLE_SPECS[nextId].length);
       playerRig.root.position.set(playerState.x, 0, playerState.z);
       playerRig.root.rotation.y = playerState.heading;
       scene.add(playerRig.root);
@@ -879,6 +1024,12 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
           }
         } else if (code === 'KeyH') {
           audio.playHorn(spec.category !== 'car');
+        } else if (code === 'KeyZ') {
+          sim.playerState.turnSignal = sim.playerState.turnSignal === 'left' ? 'off' : 'left';
+        } else if (code === 'KeyX') {
+          sim.playerState.turnSignal = sim.playerState.turnSignal === 'right' ? 'off' : 'right';
+        } else if (code === 'KeyB') {
+          sim.playerState.turnSignal = sim.playerState.turnSignal === 'hazard' ? 'off' : 'hazard';
         } else if (code === 'KeyM') {
           const muted = !audio.isMuted();
           audio.setMuted(muted);
@@ -887,8 +1038,7 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
           const idx = VEHICLE_ORDER.indexOf(sim.vehicleId);
           switchRig(VEHICLE_ORDER[(idx + 1) % VEHICLE_ORDER.length]);
         } else if (code === 'KeyI') {
-          sim.playerState.gearbox.stalled = false;
-          sim.playerState.gearbox.rpm = spec.idleRpm;
+          toggleEngine();
         }
       }
 
@@ -1018,6 +1168,18 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
       const sim = simRef.current!;
       const spec = VEHICLE_SPECS[sim.vehicleId];
       const curPhase = phaseRef.current;
+      world.updateTrafficSignals(now / 1000);
+      const environment = environmentRef.current;
+      const environmentKey = `${environment.timeOfDay}:${environment.weather}`;
+      if (environmentKey !== activeEnvironment) {
+        world.updateEnvironment(environment.timeOfDay, environment.weather);
+        weatherEffects.setWeather(environment.weather);
+        activeEnvironment = environmentKey;
+      }
+      const wipersActive = environment.weather === 'rain' || environment.weather === 'storm';
+      playerRig.wiperPivots?.forEach((pivot, index) => {
+        pivot.rotation.z = wipersActive ? Math.sin(now * 0.006 + index * Math.PI) * 0.52 : -0.48;
+      });
 
       if (sim.trailerNoticeTimer > 0) {
         sim.trailerNoticeTimer = Math.max(0, sim.trailerNoticeTimer - dt);
@@ -1054,13 +1216,17 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
       // Update Traffic AI & Animated Pedestrians in Title & Playing
       if (curPhase === 'title' || curPhase === 'playing') {
         const activePlayer = curPhase === 'playing' ? playerState : null;
-        stepTrafficAI(trafficStates, activePlayer, dt);
+        stepTrafficAI(trafficStates, activePlayer, dt, undefined, now / 1000);
         for (let i = 0; i < trafficStates.length; i++) {
           const ts = trafficStates[i];
           const th = trafficHandles[i];
           th.root.position.set(ts.x, 0, ts.z);
           th.root.rotation.y = ts.heading;
           th.brakeMat.emissiveIntensity = ts.braking ? 2.2 : 0.45;
+          const beaconSide = Math.floor(now / 180) % 2;
+          th.emergencyLights.forEach((material, index) => {
+            material.emissiveIntensity = index === beaconSide ? 3.2 : 0.18;
+          });
           for (let w = 0; w < th.wheels.length; w++) {
             th.wheels[w].rotation.x = ts.wheelSpin;
           }
@@ -1160,7 +1326,7 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
           playerState.throttleInput,
           playerState.gearbox.stalled,
           spec.category !== 'car',
-          true,
+          playerState.engineOn,
         );
 
         playerRig.root.position.set(playerState.x, 0, playerState.z);
@@ -1177,6 +1343,11 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
 
         playerRig.brakeLightMat.emissiveIntensity = playerState.braking ? 2.8 : 0.65;
         playerRig.headlightMat.emissiveIntensity = playerState.headlightsOn ? 2.5 : 0.25;
+        const signalLit = Math.floor(now / 420) % 2 === 0;
+        signalLamps.left.emissiveIntensity =
+          signalLit && (playerState.turnSignal === 'left' || playerState.turnSignal === 'hazard') ? 3.2 : 0.08;
+        signalLamps.right.emissiveIntensity =
+          signalLit && (playerState.turnSignal === 'right' || playerState.turnSignal === 'hazard') ? 3.2 : 0.08;
         if (playerRig.roofLightMat) {
           playerRig.roofLightMat.emissiveIntensity = playerState.roofLightsOn ? 2.4 : 0.2;
         }
@@ -1330,6 +1501,10 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
             gear: playerState.gearbox.gear,
             clutch: playerState.gearbox.clutch,
             stalled: playerState.gearbox.stalled,
+            engineOn: playerState.engineOn,
+            turnSignal: playerState.turnSignal,
+            timeOfDay: environmentRef.current.timeOfDay,
+            weather: environmentRef.current.weather,
             autoClutch: playerState.gearbox.autoClutch,
             automaticTransmission: playerState.gearbox.automaticTransmission,
             handbrake: playerState.handbrake,
@@ -1407,6 +1582,7 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
         if (particleInst.instanceColor) particleInst.instanceColor.needsUpdate = true;
       }
 
+      weatherEffects.update(dt, playerState.x, playerState.z);
       renderer.render(scene, camera);
 
       if (isSoftwareGl) {
@@ -1440,6 +1616,7 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
       window.removeEventListener('pointerup', handlePointerUp);
       audio.dispose();
       world.dispose();
+      weatherEffects.dispose();
       shadowTex.dispose();
       envRT.dispose();
       particleGeo.dispose();

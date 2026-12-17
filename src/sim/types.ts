@@ -4,6 +4,9 @@ export type GearValue = 'R' | 'N' | 1 | 2 | 3 | 4 | 5 | 6;
 export type AutomaticGearSelector = 'D' | 'R' | 'N';
 
 export type DriveControlKey = 'KeyW' | 'KeyS' | 'KeyA' | 'KeyD' | 'KeyC';
+export type TurnSignal = 'off' | 'left' | 'right' | 'hazard';
+export type TimeOfDay = 'day' | 'night';
+export type Weather = 'clear' | 'rain' | 'fog' | 'snow' | 'storm';
 
 export type MobileSteeringMode = 'wheel' | 'arrows' | 'tilt';
 
@@ -102,6 +105,8 @@ export interface VehiclePhysicsState {
   roll: number; // rad
   rollVel: number;
   gearbox: GearboxState;
+  engineOn: boolean;
+  turnSignal: TurnSignal;
   handbrake: boolean;
   braking: boolean;
   throttleInput: number; // 0..1
@@ -157,7 +162,16 @@ export interface ParkingStatus {
   rightClearanceM: number;
 }
 
-export type TrafficKind = 'sedan' | 'taxi' | 'sport' | 'city_bus' | 'box_truck' | 'semi_tractor';
+export type TrafficKind =
+  | 'sedan'
+  | 'taxi'
+  | 'sport'
+  | 'city_bus'
+  | 'box_truck'
+  | 'semi_tractor'
+  | 'police'
+  | 'ambulance'
+  | 'fire_engine';
 
 export interface TrafficWaypoint {
   x: number;
@@ -207,6 +221,10 @@ export interface HudSnapshot {
   gear: GearValue;
   clutch: number;
   stalled: boolean;
+  engineOn: boolean;
+  turnSignal: TurnSignal;
+  timeOfDay: TimeOfDay;
+  weather: Weather;
   autoClutch: boolean;
   automaticTransmission: boolean;
   handbrake: boolean;

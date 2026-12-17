@@ -10,7 +10,9 @@ import type {
   GamePhase,
   HudSnapshot,
   MobileSteeringMode,
+  TimeOfDay,
   VehicleId,
+  Weather,
 } from './sim/types';
 import { VEHICLE_SPECS } from './sim/vehicles';
 import { PARKING_BAYS } from './sim/worldData';
@@ -23,6 +25,10 @@ const INITIAL_HUD: HudSnapshot = {
   gear: 'N',
   clutch: 0,
   stalled: false,
+  engineOn: true,
+  turnSignal: 'off',
+  timeOfDay: 'day',
+  weather: 'clear',
   autoClutch: true,
   automaticTransmission: false,
   handbrake: false,
@@ -80,6 +86,8 @@ export default function App() {
   const [completedBayName, setCompletedBayName] = useState<string | null>(null);
   const [orientationError, setOrientationError] = useState('');
   const [mobileSteeringMode, setMobileSteeringMode] = useState<MobileSteeringMode>('wheel');
+  const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>('day');
+  const [weather, setWeather] = useState<Weather>('clear');
 
   const gameRef = useRef<GameController | null>(null);
 
@@ -142,6 +150,8 @@ export default function App() {
         ref={gameRef}
         phase={phase}
         selectedVehicle={selectedVehicle}
+        timeOfDay={timeOfDay}
+        weather={weather}
         customCamera={customCamera}
         onCustomCameraChange={setCustomCamera}
         onHudUpdate={setHud}
@@ -161,6 +171,8 @@ export default function App() {
       {phase === 'playing' && (
         <PlayingHUD
           hud={hud}
+          timeOfDay={timeOfDay}
+          weather={weather}
           muted={muted}
           customCamera={customCamera}
           onCustomCameraChange={(cfg) => gameRef.current?.setCustomCamera(cfg)}
@@ -177,6 +189,10 @@ export default function App() {
           onToggleAutomaticTransmission={() =>
             gameRef.current?.toggleAutomaticTransmission()
           }
+          onToggleEngine={() => gameRef.current?.toggleEngine()}
+          onSetTurnSignal={(signal) => gameRef.current?.setTurnSignal(signal)}
+          onSetTimeOfDay={setTimeOfDay}
+          onSetWeather={setWeather}
           onToggleLights={() => gameRef.current?.toggleLights()}
           onToggleTrailer={() => gameRef.current?.toggleTrailer()}
           onCustomizeTrailer={(variant, livery) => gameRef.current?.customizeTrailer(variant, livery)}

@@ -9,13 +9,18 @@ import type {
   MobileSteeringMode,
   TrailerLivery,
   TrailerVariant,
+  TimeOfDay,
+  TurnSignal,
   VehicleId,
+  Weather,
 } from '../sim/types';
 import { VEHICLE_ORDER } from '../sim/vehicles';
 import { PARKING_BAYS } from '../sim/worldData';
 
 interface PlayingHUDProps {
   hud: HudSnapshot;
+  timeOfDay: TimeOfDay;
+  weather: Weather;
   muted: boolean;
   customCamera: CustomCameraSettings;
   onCustomCameraChange: (next: CustomCameraSettings) => void;
@@ -28,6 +33,10 @@ interface PlayingHUDProps {
   onToggleHandbrake: () => void;
   onToggleAutoClutch: () => void;
   onToggleAutomaticTransmission: () => void;
+  onToggleEngine: () => void;
+  onSetTurnSignal: (signal: TurnSignal) => void;
+  onSetTimeOfDay: (timeOfDay: TimeOfDay) => void;
+  onSetWeather: (weather: Weather) => void;
   onToggleLights: () => void;
   onToggleTrailer: () => void;
   onCustomizeTrailer: (variant: TrailerVariant, livery: TrailerLivery) => void;
@@ -70,6 +79,8 @@ const TRAILER_LIVERIES: Array<{ id: TrailerLivery; label: string; swatch: string
 
 export function PlayingHUD({
   hud,
+  timeOfDay,
+  weather,
   muted,
   customCamera,
   onCustomCameraChange,
@@ -82,6 +93,10 @@ export function PlayingHUD({
   onToggleHandbrake,
   onToggleAutoClutch,
   onToggleAutomaticTransmission,
+  onToggleEngine,
+  onSetTurnSignal,
+  onSetTimeOfDay,
+  onSetWeather,
   onToggleLights,
   onToggleTrailer,
   onCustomizeTrailer,
@@ -277,8 +292,8 @@ export function PlayingHUD({
   const { parking } = hud;
   const showParkingPanel = parking.distanceM < 30 && parking.nearestBay !== null;
 
-  // Map [-215, 215] world coordinates to [6, 114] minimap SVG space
-  const toMini = (val: number) => 60 + (val / 215) * 54;
+  // Map the expanded world bounds to [6, 114] minimap SVG space.
+  const toMini = (val: number) => 60 + (val / 340) * 54;
   const playerDeg = (hud.playerHeading * 180) / Math.PI;
 
   return (
@@ -306,12 +321,12 @@ export function PlayingHUD({
 
       {/* TOP PERIMETER ROW */}
       <div className="hud-top-row flex items-start justify-between gap-4">
-        {/* Top-Left: Live 480m 3-Lane Minimap + Zone + Fleet + Custom Trailer Switcher */}
+        {/* Top-Left: Expanded district minimap + Zone + Fleet + Custom Trailer Switcher */}
         <div className="pointer-events-auto flex items-start gap-3">
           <div className="w-[126px] h-[126px] rounded bg-[#0c1320]/90 border border-slate-700/90 shadow-[0_6px_20px_rgba(0,0,0,0.65)] p-1 shrink-0">
             <svg viewBox="0 0 120 120" className="w-full h-full" aria-label="District Minimap">
               <rect x="0" y="0" width="120" height="120" rx="4" fill="#0f172a" />
-              {/* Outer 480m Express Ring (±184) */}
+              {/* City express ring (±184) */}
               <rect
                 x={toMini(-184)}
                 y={toMini(-184)}
@@ -336,6 +351,12 @@ export function PlayingHUD({
               {/* Grand E-W 3-Lane Expressway (Z = +50) */}
               <line x1={toMini(-188)} y1={toMini(50)} x2={toMini(188)} y2={toMini(50)} stroke="#64748b" strokeWidth="6.2" />
               <line x1={toMini(-188)} y1={toMini(50)} x2={toMini(188)} y2={toMini(50)} stroke="#f59e0b" strokeWidth="0.7" />
+              {/* East gravel circuit and access spur */}
+              <line x1={toMini(235)} y1={toMini(-215)} x2={toMini(235)} y2={toMini(215)} stroke="#b9a784" strokeWidth="1.8" />
+              <line x1={toMini(305)} y1={toMini(-215)} x2={toMini(305)} y2={toMini(215)} stroke="#b9a784" strokeWidth="1.8" />
+              <line x1={toMini(235)} y1={toMini(-215)} x2={toMini(305)} y2={toMini(-215)} stroke="#b9a784" strokeWidth="1.8" />
+              <line x1={toMini(235)} y1={toMini(215)} x2={toMini(305)} y2={toMini(215)} stroke="#b9a784" strokeWidth="1.8" />
+              <line x1={toMini(184)} y1={toMini(0)} x2={toMini(235)} y2={toMini(0)} stroke="#b9a784" strokeWidth="1.8" />
 
               {/* Parking & Freight Bays */}
               {PARKING_BAYS.map((b) => {
@@ -373,13 +394,19 @@ export function PlayingHUD({
                   key={i}
                   cx={toMini(t.x)}
                   cy={toMini(t.z)}
-                  r={t.kind === 'city_bus' || t.kind === 'semi_tractor' ? 1.9 : 1.3}
+                  r={t.kind === 'city_bus' || t.kind === 'semi_tractor' || t.kind === 'fire_engine' ? 1.9 : 1.3}
                   fill={
-                    t.kind === 'city_bus'
-                      ? '#60a5fa'
-                      : t.kind === 'semi_tractor' || t.kind === 'box_truck'
-                        ? '#f59e0b'
-                        : '#cbd5e1'
+                    t.kind === 'police'
+                      ? '#3b82f6'
+                      : t.kind === 'ambulance'
+                        ? '#ef4444'
+                        : t.kind === 'fire_engine'
+                          ? '#f97316'
+                          : t.kind === 'city_bus'
+                            ? '#60a5fa'
+                            : t.kind === 'semi_tractor' || t.kind === 'box_truck'
+                              ? '#f59e0b'
+                              : '#cbd5e1'
                   }
                 />
               ))}
@@ -744,6 +771,34 @@ export function PlayingHUD({
             </button>
           </div>
 
+          <div className="pointer-events-auto flex items-center gap-1.5">
+            <div className="flex overflow-hidden rounded border border-slate-700 bg-[#0c1320]/90">
+              {(['day', 'night'] as const).map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={timeOfDay === value}
+                  onClick={() => onSetTimeOfDay(value)}
+                  className={`px-2 py-1 text-[9px] font-extrabold uppercase ${timeOfDay === value ? 'bg-sky-700 text-white' : 'text-slate-300'}`}
+                >
+                  {value}
+                </button>
+              ))}
+            </div>
+            <select
+              aria-label="Weather"
+              value={weather}
+              onChange={(event) => onSetWeather(event.target.value as Weather)}
+              className="h-7 max-w-[92px] rounded border border-slate-700 bg-[#0c1320]/95 px-1.5 text-[9px] font-bold uppercase text-slate-200"
+            >
+              <option value="clear">Clear</option>
+              <option value="rain">Rain</option>
+              <option value="fog">Fog</option>
+              <option value="snow">Snow</option>
+              <option value="storm">Storm</option>
+            </select>
+          </div>
+
           {/* Custom View Camera Controls (appears only when Custom View is active!) */}
           {hud.cameraMode === 'custom' && showCustomViewTuner && (
             <div
@@ -1038,6 +1093,46 @@ export function PlayingHUD({
             </div>
 
             <div className="flex items-center gap-1.5 pt-0.5">
+              <button
+                type="button"
+                aria-label="Left turn signal [Z]"
+                aria-pressed={hud.turnSignal === 'left'}
+                onClick={() => onSetTurnSignal(hud.turnSignal === 'left' ? 'off' : 'left')}
+                className={`px-2 py-0.5 rounded text-[10px] font-extrabold border cursor-pointer ${hud.turnSignal === 'left' || hud.turnSignal === 'hazard' ? 'bg-amber-500 text-slate-950 border-amber-300' : 'bg-slate-800/80 text-slate-300 border-slate-700'}`}
+              >
+                ← [Z]
+              </button>
+              <button
+                type="button"
+                aria-label="Right turn signal [X]"
+                aria-pressed={hud.turnSignal === 'right'}
+                onClick={() => onSetTurnSignal(hud.turnSignal === 'right' ? 'off' : 'right')}
+                className={`px-2 py-0.5 rounded text-[10px] font-extrabold border cursor-pointer ${hud.turnSignal === 'right' || hud.turnSignal === 'hazard' ? 'bg-amber-500 text-slate-950 border-amber-300' : 'bg-slate-800/80 text-slate-300 border-slate-700'}`}
+              >
+                → [X]
+              </button>
+              <button
+                type="button"
+                aria-label="Hazard lights [B]"
+                aria-pressed={hud.turnSignal === 'hazard'}
+                onClick={() => onSetTurnSignal(hud.turnSignal === 'hazard' ? 'off' : 'hazard')}
+                className={`px-2 py-0.5 rounded text-[10px] font-extrabold border cursor-pointer ${hud.turnSignal === 'hazard' ? 'bg-amber-500 text-slate-950 border-amber-300' : 'bg-slate-800/80 text-slate-300 border-slate-700'}`}
+              >
+                HAZ [B]
+              </button>
+              <button
+                type="button"
+                aria-label={hud.engineOn ? 'Stop engine [I]' : 'Start engine [I]'}
+                aria-pressed={hud.engineOn}
+                onClick={onToggleEngine}
+                className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider border cursor-pointer ${
+                  hud.engineOn
+                    ? 'bg-emerald-950/90 border-emerald-500 text-emerald-300'
+                    : 'bg-rose-950/90 border-rose-500 text-rose-300'
+                }`}
+              >
+                {hud.engineOn ? 'ENGINE ON [I]' : 'START ENGINE [I]'}
+              </button>
               <button
                 type="button"
                 tabIndex={-1}

@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createAsphaltTextures, createCorrugatedTexture } from './proceduralTextures';
+import { createAsphaltTextures, createCorrugatedTexture, createGravelTexture } from './proceduralTextures';
 import { PARKING_BAYS, SIDEWALK_ISLANDS, WORLD_COLLIDERS } from '../sim/worldData';
+import type { TimeOfDay, Weather } from '../sim/types';
+import { getTrafficSignalState, TRAFFIC_SIGNAL_INTERSECTIONS } from '../sim/trafficAI';
 
 export interface BayVisualHandle {
   id: string;
@@ -11,6 +13,8 @@ export interface BayVisualHandle {
 export interface WorldBuildResult {
   collidableMeshes: THREE.Object3D[];
   bayVisuals: Map<string, BayVisualHandle>;
+  updateTrafficSignals: (timeSeconds: number) => void;
+  updateEnvironment: (timeOfDay: TimeOfDay, weather: Weather) => void;
   dispose: () => void;
 }
 
@@ -21,6 +25,18 @@ export function buildSimulationWorld(
 ): WorldBuildResult {
   const collidableMeshes: THREE.Object3D[] = [];
   const bayVisuals = new Map<string, BayVisualHandle>();
+  const signalMaterials = {
+    ns: {
+      red: new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 2.2 }),
+      amber: new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 0.08 }),
+      green: new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 0.08 }),
+    },
+    ew: {
+      red: new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 2.2 }),
+      amber: new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 0.08 }),
+      green: new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 0.08 }),
+    },
+  };
 
   // 1. Twilight Sky Dome + Horizon-Matched Fog
   const fogColor = new THREE.Color(0x1e293d);
@@ -133,6 +149,54 @@ export function buildSimulationWorld(
   roadBase.receiveShadow = true;
   scene.add(roadBase);
 
+  const updateEnvironment = (timeOfDay: TimeOfDay, weather: Weather) => {
+    const night = timeOfDay === 'night';
+    const top = night ? 0x050b17 : weather === 'storm' ? 0x18212d : weather === 'rain' ? 0x344452 : weather === 'fog' ? 0x87949d : weather === 'snow' ? 0x7892a1 : 0x355f87;
+    const mid = night ? 0x1b2b45 : weather === 'storm' ? 0x303b48 : weather === 'rain' ? 0x667783 : weather === 'fog' ? 0xb5bec2 : weather === 'snow' ? 0xb8c9d2 : 0x8bb8d1;
+    const horizon = night ? 0x343546 : weather === 'storm' ? 0x55585a : weather === 'rain' ? 0x858e91 : weather === 'fog' ? 0xc3c7c5 : weather === 'snow' ? 0xe0e7e8 : 0xf0c69a;
+    const skyUniforms = skyMat.uniforms;
+    skyUniforms.uTop.value.setHex(top);
+    skyUniforms.uMid.value.setHex(mid);
+    skyUniforms.uHorizon.value.setHex(horizon);
+    const fogHex = night ? 0x111827 : weather === 'fog' ? 0xb3bdc2 : weather === 'snow' ? 0xc2d0d5 : weather === 'storm' ? 0x39434e : weather === 'rain' ? 0x687781 : 0x8ca4b2;
+    const fogDensity = weather === 'fog' ? 0.009 : weather === 'storm' ? 0.0042 : weather === 'rain' ? 0.0032 : weather === 'snow' ? 0.0028 : night ? 0.0024 : 0.0015;
+    scene.background = new THREE.Color(horizon);
+    scene.fog = new THREE.FogExp2(fogHex, fogDensity);
+    hemi.intensity = night ? 0.34 : weather === 'storm' ? 0.72 : weather === 'rain' ? 0.92 : weather === 'snow' ? 1.35 : 1.45;
+    sunKey.color.setHex(night ? 0x879ac7 : weather === 'snow' ? 0xe5f2ff : 0xffc18a);
+    sunKey.intensity = night ? 0.12 : weather === 'storm' ? 0.55 : weather === 'rain' ? 0.95 : 2.15;
+    rimLight.intensity = night ? 0.42 : 0.72;
+    depotGlow.intensity = night ? 26 : 4;
+    apronGlow.intensity = night ? 10 : 1.5;
+    asphaltMat.roughness = weather === 'rain' || weather === 'storm' ? 0.36 : 0.94;
+    asphaltMat.color.setHex(weather === 'rain' || weather === 'storm' ? 0x8996a5 : 0xffffff);
+  };
+  updateEnvironment('day', 'clear');
+
+  const offroadGround = new THREE.Mesh(
+    new THREE.PlaneGeometry(138, 478),
+    new THREE.MeshStandardMaterial({ color: 0x4d5a40, roughness: 0.98 }),
+  );
+  offroadGround.rotation.x = -Math.PI / 2;
+  offroadGround.position.set(270, 0.027, 0);
+  offroadGround.receiveShadow = true;
+  scene.add(offroadGround);
+
+  const gravelMap = createGravelTexture(maxAniso);
+  const gravelMat = new THREE.MeshStandardMaterial({ color: 0xb2a58d, map: gravelMap, roughness: 1 });
+  const addDirtRoad = (width: number, length: number, x: number, z: number) => {
+    const road = new THREE.Mesh(new THREE.PlaneGeometry(width, length), gravelMat);
+    road.rotation.x = -Math.PI / 2;
+    road.position.set(x, 0.04, z);
+    road.receiveShadow = true;
+    scene.add(road);
+  };
+  addDirtRoad(9, 430, 235, 0);
+  addDirtRoad(9, 430, 305, 0);
+  addDirtRoad(78, 9, 270, -215);
+  addDirtRoad(78, 9, 270, 215);
+  addDirtRoad(42, 10, 214, 0);
+
   // Raised Sidewalk / Curb Islands under city blocks
   const sidewalkMat = new THREE.MeshStandardMaterial({
     color: 0x3b4250,
@@ -237,6 +301,56 @@ export function buildSimulationWorld(
       }
     }
   }
+
+  // Four-way signal heads on the highway and urban junctions.
+  const signalPoleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.72, roughness: 0.34 });
+  const signalHousingMat = new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.25, roughness: 0.62 });
+  const signalPoleGeo = new THREE.CylinderGeometry(0.12, 0.17, 5.2, 8);
+  const signalHousingGeo = new THREE.BoxGeometry(0.62, 1.72, 0.4);
+  const signalLensGeo = new THREE.SphereGeometry(0.17, 10, 8);
+  const addTrafficSignalPost = (x: number, z: number, axis: 'ns' | 'ew', facing: number) => {
+    const post = new THREE.Group();
+    const pole = new THREE.Mesh(signalPoleGeo, signalPoleMat);
+    pole.position.y = 2.6;
+    pole.castShadow = true;
+    post.add(pole);
+
+    const housing = new THREE.Mesh(signalHousingGeo, signalHousingMat);
+    housing.position.set(0, 4.25, 0);
+    housing.rotation.y = facing;
+    post.add(housing);
+
+    const signalSet = signalMaterials[axis];
+    const lensY = [4.78, 4.25, 3.72];
+    const lensMaterials = [signalSet.red, signalSet.amber, signalSet.green];
+    for (const face of [-1, 1]) {
+      lensY.forEach((y, index) => {
+        const lens = new THREE.Mesh(signalLensGeo, lensMaterials[index]);
+        lens.position.set(0, y, face * 0.22);
+        post.add(lens);
+      });
+    }
+    post.position.set(x, 0, z);
+    scene.add(post);
+  };
+
+  for (const { x, z } of TRAFFIC_SIGNAL_INTERSECTIONS) {
+    addTrafficSignalPost(x - 17, z - 17, 'ns', 0);
+    addTrafficSignalPost(x + 17, z + 17, 'ns', Math.PI);
+    addTrafficSignalPost(x - 17, z + 17, 'ew', Math.PI / 2);
+    addTrafficSignalPost(x + 17, z - 17, 'ew', -Math.PI / 2);
+  }
+
+  const updateTrafficSignals = (timeSeconds: number) => {
+    const nsState = getTrafficSignalState('ns', timeSeconds);
+    const ewState = getTrafficSignalState('ew', timeSeconds);
+    for (const [axis, state] of [['ns', nsState], ['ew', ewState]] as const) {
+      const materials = signalMaterials[axis];
+      materials.red.emissiveIntensity = state === 'red' ? 2.2 : 0.08;
+      materials.amber.emissiveIntensity = state === 'amber' ? 2.2 : 0.08;
+      materials.green.emissiveIntensity = state === 'green' ? 2.2 : 0.08;
+    }
+  };
 
   const dashGeo = new THREE.PlaneGeometry(1, 1);
   dashGeo.rotateX(-Math.PI / 2);
@@ -569,12 +683,21 @@ export function buildSimulationWorld(
   return {
     collidableMeshes,
     bayVisuals,
+    updateTrafficSignals,
+    updateEnvironment,
     dispose: () => {
       skyGeo.dispose();
       skyMat.dispose();
       asphaltMap.dispose();
       asphaltRough.dispose();
+      gravelMap.dispose();
       dashGeo.dispose();
+      signalPoleGeo.dispose();
+      signalHousingGeo.dispose();
+      signalLensGeo.dispose();
+      signalPoleMat.dispose();
+      signalHousingMat.dispose();
+      Object.values(signalMaterials).forEach((set) => Object.values(set).forEach((mat) => mat.dispose()));
     },
   };
 }
