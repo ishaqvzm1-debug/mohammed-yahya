@@ -313,9 +313,6 @@ export function PlayingHUD({
           </button>
           {hud.onFoot && (
             <>
-              <span className="rounded bg-slate-950/80 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-200">
-                WASD to walk · F to enter
-              </span>
               <div className="grid grid-cols-3 gap-1 lg:hidden">
                 {([
                   ['KeyW', '↑', 'Forward'],
