@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
   createAumanSideLiveryTexture,
   createBumperPlateTexture,
@@ -7,6 +8,93 @@ import {
   createTrailerLiveryTexture,
 } from './proceduralTextures';
 import type { TrafficKind, TrailerLivery, TrailerVariant, VehicleId, VehicleSpec } from '../sim/types';
+
+type TrafficModelId = 'delivery' | 'garbage-truck' | 'sedan' | 'suv' | 'taxi' | 'truck' | 'van';
+
+const TRAFFIC_MODELS_BY_KIND: Record<TrafficKind, readonly TrafficModelId[]> = {
+  sedan: ['sedan', 'suv', 'van', 'taxi'],
+  taxi: ['taxi', 'sedan', 'suv'],
+  sport: ['sedan', 'suv'],
+  city_bus: [], // No bus GLB is available in public/models.
+  box_truck: ['delivery', 'garbage-truck', 'truck'],
+  semi_tractor: ['truck', 'delivery', 'garbage-truck'],
+  police: ['sedan', 'suv'],
+  ambulance: ['van', 'delivery'],
+  fire_engine: ['truck', 'garbage-truck'],
+};
+
+const TRAFFIC_CAR_COLORS = [
+  0x2a4d69,
+  0x7c8691,
+  0x9e2a2b,
+  0xd9dce0,
+  0x1e252e,
+  0x167d75,
+  0xf2b705,
+  0xf4f5f6,
+];
+const trafficModelLoader = new GLTFLoader();
+const trafficModelCache = new Map<TrafficModelId, Promise<THREE.Group>>();
+const trafficBodyMaterialVariants = new WeakMap<
+  THREE.MeshStandardMaterial,
+  Map<number, THREE.MeshStandardMaterial>
+>();
+
+function loadTrafficModel(modelId: TrafficModelId): Promise<THREE.Group> {
+  let cached = trafficModelCache.get(modelId);
+  if (!cached) {
+    cached = new Promise((resolve, reject) => {
+      trafficModelLoader.load(
+        `/models/${modelId}.glb`,
+        (gltf) => resolve(gltf.scene),
+        undefined,
+        reject,
+      );
+    });
+    trafficModelCache.set(modelId, cached);
+  }
+  return cached;
+}
+
+function getTrafficBodyMaterialVariant(
+  baseMaterial: THREE.MeshStandardMaterial,
+  colorHex: number,
+): THREE.MeshStandardMaterial {
+  let variants = trafficBodyMaterialVariants.get(baseMaterial);
+  if (!variants) {
+    variants = new Map();
+    trafficBodyMaterialVariants.set(baseMaterial, variants);
+  }
+
+  let variant = variants.get(colorHex);
+  if (!variant) {
+    variant = baseMaterial.clone();
+    variant.color.setHex(colorHex);
+    variants.set(colorHex, variant);
+  }
+  return variant;
+}
+
+function colorTrafficModelBody(model: THREE.Group, colorHex: number): void {
+  const body = model.getObjectByName('body');
+  if (!body) return;
+
+  body.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    const colorMaterial = (material: THREE.Material): THREE.Material =>
+      material instanceof THREE.MeshStandardMaterial
+        ? getTrafficBodyMaterialVariant(material, colorHex)
+        : material;
+    object.material = Array.isArray(object.material)
+      ? object.material.map(colorMaterial)
+      : colorMaterial(object.material);
+  });
+}
+
+function chooseTrafficModelColor(kind: TrafficKind, colorHex: number): number {
+  if (kind !== 'sedan' && kind !== 'sport' && kind !== 'taxi' && kind !== 'police') return colorHex;
+  return TRAFFIC_CAR_COLORS[Math.floor(Math.random() * TRAFFIC_CAR_COLORS.length)];
+}
 
 export interface VehicleRig {
   root: THREE.Group;
@@ -722,6 +810,7 @@ export function buildTrafficVehicleMesh(
   kind: TrafficKind,
   colorHex: number,
   shadowTex: THREE.Texture,
+  vehicleLength: number,
 ): TrafficMeshHandle {
   const root = new THREE.Group();
   const wheels: THREE.Object3D[] = [];
@@ -970,7 +1059,55 @@ export function buildTrafficVehicleMesh(
     }
   }
 
-  return { root, wheels, brakeMat, emergencyLights };
+  const fallbackRoot = new THREE.Group();
+  fallbackRoot.add(...root.children);
+  fallbackRoot.traverse((object) => {
+    if (object instanceof THREE.Mesh) {
+      object.castShadow = true;
+      object.receiveShadow = true;
+    }
+  });
+  root.add(fallbackRoot);
+
+  const handle: TrafficMeshHandle = { root, wheels, brakeMat, emergencyLights };
+  const modelOptions = TRAFFIC_MODELS_BY_KIND[kind];
+  if (modelOptions.length === 0) return handle;
+
+  const modelId = modelOptions[Math.floor(Math.random() * modelOptions.length)];
+  const modelColor = chooseTrafficModelColor(kind, colorHex);
+  void loadTrafficModel(modelId).then(
+    (template) => {
+      const model = template.clone(true);
+      const sourceLength = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3()).z;
+      if (!Number.isFinite(sourceLength) || sourceLength <= 0) {
+        console.error(`Traffic model /models/${modelId}.glb has no usable length; keeping the procedural vehicle.`);
+        return;
+      }
+
+      model.scale.setScalar(vehicleLength / sourceLength);
+      const bounds = new THREE.Box3().setFromObject(model);
+      model.position.y -= bounds.min.y;
+      colorTrafficModelBody(model, modelColor);
+
+      const modelWheels: THREE.Object3D[] = [];
+      model.traverse((object) => {
+        if (object instanceof THREE.Mesh) {
+          object.castShadow = true;
+          object.receiveShadow = true;
+        }
+        if (object.name.toLowerCase().startsWith('wheel')) modelWheels.push(object);
+      });
+
+      root.add(model);
+      fallbackRoot.visible = false;
+      handle.wheels = modelWheels;
+    },
+    (error: unknown) => {
+      console.error(`Failed to load /models/${modelId}.glb; keeping the procedural traffic vehicle.`, error);
+    },
+  );
+
+  return handle;
 }
 
 export interface SemiTrailerRig {

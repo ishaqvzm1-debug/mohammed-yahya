@@ -20,6 +20,36 @@ export interface WorldBuildResult {
   dispose: () => void;
 }
 
+function scaleBoxGeometryUVs(
+  geometry: THREE.BufferGeometry,
+  width: number,
+  height: number,
+  depth: number,
+  tileSize: number,
+): void {
+  const uv = geometry.getAttribute('uv');
+  const normal = geometry.getAttribute('normal');
+  if (!uv || !normal) return;
+
+  for (let i = 0; i < uv.count; i++) {
+    const nx = Math.abs(normal.getX(i));
+    const ny = Math.abs(normal.getY(i));
+    const uScale = ny > 0.5 ? width / tileSize : nx > 0.5 ? depth / tileSize : width / tileSize;
+    const vScale = ny > 0.5 ? depth / tileSize : height / tileSize;
+    uv.setXY(i, uv.getX(i) * uScale, uv.getY(i) * vScale);
+  }
+  uv.needsUpdate = true;
+}
+
+function scalePlaneGeometryUVs(geometry: THREE.BufferGeometry, width: number, depth: number, tileSize: number): void {
+  const uv = geometry.getAttribute('uv');
+  if (!uv) return;
+  for (let i = 0; i < uv.count; i++) {
+    uv.setXY(i, uv.getX(i) * (width / tileSize), uv.getY(i) * (depth / tileSize));
+  }
+  uv.needsUpdate = true;
+}
+
 export function buildSimulationWorld(
   scene: THREE.Scene,
   maxAniso: number,
@@ -27,6 +57,43 @@ export function buildSimulationWorld(
 ): WorldBuildResult {
   const collidableMeshes: THREE.Object3D[] = [];
   const bayVisuals = new Map<string, BayVisualHandle>();
+  const textureAnisotropy = Math.min(maxAniso, 8);
+  const textureLoader = new THREE.TextureLoader();
+  const loadedTextures: THREE.Texture[] = [];
+  let disposed = false;
+  const loadMaterialTexture = (
+    url: string,
+    material: THREE.MeshStandardMaterial,
+    slot: 'map' | 'normalMap' | 'roughnessMap',
+    isColorMap = false,
+    resetTintOnLoad = true,
+  ) => {
+    textureLoader.load(
+      url,
+      (texture) => {
+        if (disposed) {
+          texture.dispose();
+          return;
+        }
+        texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+        texture.repeat.set(1, 1);
+        texture.anisotropy = textureAnisotropy;
+        if (isColorMap) {
+          texture.colorSpace = THREE.SRGBColorSpace;
+          if (resetTintOnLoad) material.color.setHex(0xffffff);
+        }
+        if (slot === 'map') material.map = texture;
+        else if (slot === 'normalMap') material.normalMap = texture;
+        else material.roughnessMap = texture;
+        material.needsUpdate = true;
+        loadedTextures.push(texture);
+      },
+      undefined,
+      (error) => {
+        console.error(`Failed to load ${url}; retaining the material fallback.`, error);
+      },
+    );
+  };
   const signalMaterials = {
     ns: {
       red: new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 2.2 }),
@@ -212,18 +279,25 @@ export function buildSimulationWorld(
   scene.add(waterPlane);
 
   const { map: asphaltMap, roughnessMap: asphaltRough } = createAsphaltTextures(maxAniso);
-  asphaltMap.repeat.set(34, 34);
-  asphaltRough.repeat.set(34, 34);
+  asphaltMap.repeat.set(1, 1);
+  asphaltRough.repeat.set(1, 1);
+  asphaltMap.anisotropy = textureAnisotropy;
+  asphaltRough.anisotropy = textureAnisotropy;
   const asphaltMat = new THREE.MeshStandardMaterial({
-    color: 0x6c7380,
+    color: 0xffffff,
     map: asphaltMap,
     roughnessMap: asphaltRough,
     roughness: 0.94,
     metalness: 0.02,
     envMapIntensity: 0.14,
   });
+  loadMaterialTexture('/textures/asphalt_color.jpg', asphaltMat, 'map', true, false);
+  loadMaterialTexture('/textures/asphalt_normal.jpg', asphaltMat, 'normalMap');
+  loadMaterialTexture('/textures/asphalt_roughness.jpg', asphaltMat, 'roughnessMap');
 
-  const roadBase = new THREE.Mesh(new THREE.PlaneGeometry(408, 408), asphaltMat);
+  const roadBaseGeometry = new THREE.PlaneGeometry(408, 408);
+  scalePlaneGeometryUVs(roadBaseGeometry, 408, 408, 4);
+  const roadBase = new THREE.Mesh(roadBaseGeometry, asphaltMat);
   roadBase.rotation.x = -Math.PI / 2;
   roadBase.position.y = 0.025;
   roadBase.receiveShadow = true;
@@ -250,10 +324,14 @@ export function buildSimulationWorld(
   const brickMap = new THREE.CanvasTexture(brickCanvas);
   brickMap.colorSpace = THREE.SRGBColorSpace;
   brickMap.wrapS = brickMap.wrapT = THREE.RepeatWrapping;
-  brickMap.anisotropy = maxAniso;
+  brickMap.repeat.set(1, 1);
+  brickMap.anisotropy = textureAnisotropy;
 
   const sidewalkBaseMat = new THREE.MeshStandardMaterial({ color: 0x77736d, roughness: 0.88 });
   const sidewalkTopMat = new THREE.MeshStandardMaterial({ map: brickMap, roughness: 0.88 });
+  loadMaterialTexture('/textures/sidewalk_brick_color.jpg', sidewalkTopMat, 'map', true);
+  loadMaterialTexture('/textures/sidewalk_brick_normal.jpg', sidewalkTopMat, 'normalMap');
+  loadMaterialTexture('/textures/sidewalk_brick_roughness.jpg', sidewalkTopMat, 'roughnessMap');
   const curbMat = new THREE.MeshStandardMaterial({ color: 0xb9b8b2, roughness: 0.78 });
   const curbEdgeMat = new THREE.MeshStandardMaterial({ color: 0x3f4548, roughness: 0.9 });
   const curbGeometries: THREE.BufferGeometry[] = [];
@@ -279,11 +357,7 @@ export function buildSimulationWorld(
     sidewalkGeometries.push(padGeometry);
 
     const topGeometry = new THREE.PlaneGeometry(padSpec.w, padSpec.d);
-    const topUv = topGeometry.getAttribute('uv');
-    for (let i = 0; i < topUv.count; i++) {
-      topUv.setXY(i, topUv.getX(i) * (padSpec.w / 1.5), topUv.getY(i) * (padSpec.d / 1.5));
-    }
-    topUv.needsUpdate = true;
+    scalePlaneGeometryUVs(topGeometry, padSpec.w, padSpec.d, 4);
     const top = new THREE.Mesh(topGeometry, sidewalkTopMat);
     top.rotation.x = -Math.PI / 2;
     top.position.set(padSpec.x, 0.142, padSpec.z);
@@ -593,13 +667,20 @@ export function buildSimulationWorld(
   addHighwayGantry(102, 50, Math.PI / 2);
 
   // 5. Buildings, Depot Warehouse Bay, Shipping Containers, Medians & Bollards
-  const buildingWallMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.82, metalness: 0.1 });
-  const warehouseSteelMat = new THREE.MeshStandardMaterial({
-    map: createCorrugatedTexture('#475569', '#f59e0b', maxAniso),
-    roughness: 0.56,
-    metalness: 0.38,
+  const wallFallbackMap = createCorrugatedTexture('#475569', '#f59e0b', textureAnisotropy);
+  wallFallbackMap.repeat.set(1, 1);
+  const concreteWallMat = new THREE.MeshStandardMaterial({
+    map: wallFallbackMap,
+    roughness: 0.82,
+    metalness: 0.1,
   });
-  const roofDarkMat = new THREE.MeshStandardMaterial({ color: 0x242b38, roughness: 0.7, metalness: 0.3 });
+  loadMaterialTexture('/textures/concrete_wall_color.jpg', concreteWallMat, 'map', true);
+  loadMaterialTexture('/textures/concrete_wall_normal.jpg', concreteWallMat, 'normalMap');
+  loadMaterialTexture('/textures/concrete_wall_roughness.jpg', concreteWallMat, 'roughnessMap');
+  const roofTileMat = new THREE.MeshStandardMaterial({ color: 0x242b38, roughness: 0.82, metalness: 0.02 });
+  loadMaterialTexture('/textures/roof_tile_color.jpg', roofTileMat, 'map', true);
+  loadMaterialTexture('/textures/roof_tile_normal.jpg', roofTileMat, 'normalMap');
+  loadMaterialTexture('/textures/roof_tile_roughness.jpg', roofTileMat, 'roughnessMap');
   const containerBlueMat = new THREE.MeshStandardMaterial({
     map: createCorrugatedTexture('#1e40af', '#cbd5e1', maxAniso),
     roughness: 0.55,
@@ -625,8 +706,6 @@ export function buildSimulationWorld(
     emissiveIntensity: 0.9,
     roughness: 0.25,
   });
-  const ruralWallMat = new THREE.MeshStandardMaterial({ color: 0xd4a72c, roughness: 0.82 });
-  const ruralRoofMat = new THREE.MeshStandardMaterial({ color: 0x9f4330, roughness: 0.76 });
   const ruralWindowMat = new THREE.MeshStandardMaterial({
     color: 0x7db7c7,
     emissive: 0x173a48,
@@ -638,12 +717,21 @@ export function buildSimulationWorld(
   const ruralTrimMat = new THREE.MeshStandardMaterial({ color: 0xe9d59a, roughness: 0.78 });
   const ruralRoofGeo = new THREE.ConeGeometry(5.6, 2.8, 4);
   ruralRoofGeo.rotateY(Math.PI / 4);
+  const ruralRoofUv = ruralRoofGeo.getAttribute('uv');
+  if (ruralRoofUv) {
+    for (let i = 0; i < ruralRoofUv.count; i++) {
+      ruralRoofUv.setXY(i, ruralRoofUv.getX(i) * (Math.PI * 5.6 / 4), ruralRoofUv.getY(i) * (2.8 / 4));
+    }
+    ruralRoofUv.needsUpdate = true;
+  }
   const ruralWindowGeo = new THREE.BoxGeometry(1.35, 1.05, 0.12);
   const ruralDoorGeo = new THREE.BoxGeometry(1.05, 2.25, 0.14);
   const ruralPorchGeo = new THREE.BoxGeometry(3.9, 0.2, 1.4);
 
   // Depot Warehouse Canopy Roof
-  const depotRoof = new THREE.Mesh(new THREE.BoxGeometry(24, 0.55, 36), roofDarkMat);
+  const depotRoofGeo = new THREE.BoxGeometry(24, 0.55, 36);
+  scaleBoxGeometryUVs(depotRoofGeo, 24, 0.55, 36, 4);
+  const depotRoof = new THREE.Mesh(depotRoofGeo, roofTileMat);
   depotRoof.position.set(-41, 8.7, -11);
   depotRoof.castShadow = true;
   scene.add(depotRoof);
@@ -713,12 +801,9 @@ export function buildSimulationWorld(
     }
 
     const isRuralHouse = col.id.startsWith('rural_house');
-    const mat = col.id.startsWith('wh_')
-      ? warehouseSteelMat
-      : isRuralHouse
-        ? ruralWallMat
-        : buildingWallMat;
-    const bMesh = new THREE.Mesh(new THREE.BoxGeometry(w, col.height, d), mat);
+    const wallGeometry = new THREE.BoxGeometry(w, col.height, d);
+    scaleBoxGeometryUVs(wallGeometry, w, col.height, d, 6);
+    const bMesh = new THREE.Mesh(wallGeometry, concreteWallMat);
     bMesh.position.set(col.x, col.height * 0.5 + 0.02, col.z);
     bMesh.castShadow = true;
     bMesh.receiveShadow = true;
@@ -726,7 +811,7 @@ export function buildSimulationWorld(
     collidableMeshes.push(bMesh);
 
     if (isRuralHouse) {
-      const roof = new THREE.Mesh(ruralRoofGeo, ruralRoofMat);
+      const roof = new THREE.Mesh(ruralRoofGeo, roofTileMat);
       roof.position.set(col.x, col.height + 1.35, col.z);
       roof.castShadow = true;
       scene.add(roof);
@@ -754,7 +839,11 @@ export function buildSimulationWorld(
     }
 
     if (col.kind === 'building' && !col.id.startsWith('wh_')) {
-      const cornice = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.45, d + 0.4), roofDarkMat);
+      const corniceWidth = w + 0.4;
+      const corniceDepth = d + 0.4;
+      const corniceGeometry = new THREE.BoxGeometry(corniceWidth, 0.45, corniceDepth);
+      scaleBoxGeometryUVs(corniceGeometry, corniceWidth, 0.45, corniceDepth, 4);
+      const cornice = new THREE.Mesh(corniceGeometry, roofTileMat);
       cornice.position.set(col.x, col.height + 0.2, col.z);
       scene.add(cornice);
 
@@ -851,7 +940,9 @@ export function buildSimulationWorld(
   scene.add(gatewayGroup);
 
   // Fuel Station Canopy over fuel_p1 & fuel_p2 (X=-136, Z=76)
-  const fuelRoof = new THREE.Mesh(new THREE.BoxGeometry(20, 0.55, 7), roofDarkMat);
+  const fuelRoofGeometry = new THREE.BoxGeometry(20, 0.55, 7);
+  scaleBoxGeometryUVs(fuelRoofGeometry, 20, 0.55, 7, 4);
+  const fuelRoof = new THREE.Mesh(fuelRoofGeometry, roofTileMat);
   fuelRoof.position.set(-136, 5.25, 76);
   fuelRoof.castShadow = true;
   scene.add(fuelRoof);
@@ -1114,6 +1205,7 @@ export function buildSimulationWorld(
     updateClouds,
     updateShadowTarget,
     dispose: () => {
+      disposed = true;
       skyGeo.dispose();
       skyMat.dispose();
       cloudTexture.dispose();
@@ -1123,6 +1215,7 @@ export function buildSimulationWorld(
       curbGeometries.forEach((geometry) => geometry.dispose());
       sidewalkBaseMat.dispose();
       sidewalkTopMat.dispose();
+      asphaltMat.dispose();
       curbMat.dispose();
       curbEdgeMat.dispose();
       grassTexture.dispose();
@@ -1130,6 +1223,9 @@ export function buildSimulationWorld(
       broadleafTrunkMat.dispose();
       broadleafCanopyGeo.dispose();
       broadleafCanopyMats.forEach((material) => material.dispose());
+      concreteWallMat.dispose();
+      wallFallbackMap.dispose();
+      roofTileMat.dispose();
       gatewayGeometries.forEach((geometry) => geometry.dispose());
       gatewayBlueMat.dispose();
       gatewayWhiteMat.dispose();
@@ -1140,6 +1236,7 @@ export function buildSimulationWorld(
       gatewayBackTextMat.dispose();
       asphaltMap.dispose();
       asphaltRough.dispose();
+      loadedTextures.forEach((texture) => texture.dispose());
       gravelMap.dispose();
       dashGeo.dispose();
       signalPoleGeo.dispose();

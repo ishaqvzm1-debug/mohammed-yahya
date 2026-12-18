@@ -838,7 +838,7 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
     // 3. Autonomous Mixed Traffic Rigs (26 vehicles across 3-lane highways & city roads)
     const trafficStates = createInitialTraffic();
     const trafficHandles: TrafficMeshHandle[] = trafficStates.map((tv) => {
-      const h = buildTrafficVehicleMesh(tv.kind, tv.colorHex, shadowTex);
+      const h = buildTrafficVehicleMesh(tv.kind, tv.colorHex, shadowTex, tv.length);
       h.root.position.set(tv.x, 0, tv.z);
       h.root.rotation.y = tv.heading;
       scene.add(h.root);
