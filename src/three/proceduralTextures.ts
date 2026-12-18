@@ -78,6 +78,33 @@ export function createAsphaltTextures(maxAniso: number): {
     ctxC.fillRect(x, y, 2, 2);
   }
 
+  // Subtle longitudinal tire wear and repaired asphalt patches
+  for (const trackX of [92, 104, 238, 250, 374, 386]) {
+    const track = ctxC.createLinearGradient(trackX - 4, 0, trackX + 4, 0);
+    track.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    track.addColorStop(0.5, 'rgba(5, 7, 10, 0.3)');
+    track.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctxC.fillStyle = track;
+    ctxC.fillRect(trackX - 4, 0, 8, size);
+  }
+  for (let i = 0; i < 9; i++) {
+    const px = rand() * size;
+    const py = rand() * size;
+    const radius = 14 + rand() * 24;
+    ctxC.save();
+    ctxC.translate(px, py);
+    ctxC.scale(1.45, 0.72);
+    const patch = ctxC.createRadialGradient(0, 0, radius * 0.18, 0, 0, radius);
+    patch.addColorStop(0, 'rgba(4, 6, 9, 0.24)');
+    patch.addColorStop(0.72, 'rgba(7, 9, 12, 0.14)');
+    patch.addColorStop(1, 'rgba(7, 9, 12, 0)');
+    ctxC.fillStyle = patch;
+    ctxC.beginPath();
+    ctxC.arc(0, 0, radius, 0, Math.PI * 2);
+    ctxC.fill();
+    ctxC.restore();
+  }
+
   // Broad, subtle damp sheen bands (no sharp polka-dot spots)
   for (let i = 0; i < 8; i++) {
     const px = rand() * size;

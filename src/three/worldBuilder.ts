@@ -15,6 +15,8 @@ export interface WorldBuildResult {
   bayVisuals: Map<string, BayVisualHandle>;
   updateTrafficSignals: (timeSeconds: number) => void;
   updateEnvironment: (timeOfDay: TimeOfDay, weather: Weather) => void;
+  updateClouds: (dt: number) => void;
+  updateShadowTarget: (x: number, z: number) => void;
   dispose: () => void;
 }
 
@@ -38,19 +40,19 @@ export function buildSimulationWorld(
     },
   };
 
-  // 1. Twilight Sky Dome + Horizon-Matched Fog
-  const fogColor = new THREE.Color(0x1e293d);
+  // 1. Bright Tropical Sky Dome + Horizon-Matched Fog
+  const fogColor = new THREE.Color(0xe6f1f5);
   scene.background = fogColor;
-  scene.fog = new THREE.FogExp2(0x1e293d, 0.0023);
+  scene.fog = new THREE.FogExp2(0xe6f1f5, 0.0008);
 
   const skyGeo = new THREE.SphereGeometry(620, 24, 16);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
-      uTop: { value: new THREE.Color(0x151e30) },
-      uMid: { value: new THREE.Color(0x3a4a6b) },
-      uHorizon: { value: new THREE.Color(0x8c6258) },
+      uTop: { value: new THREE.Color(0x247ee7) },
+      uMid: { value: new THREE.Color(0x78c5f4) },
+      uHorizon: { value: new THREE.Color(0xfff1d5) },
     },
     vertexShader: `
       varying vec3 vWorldPos;
@@ -75,16 +77,64 @@ export function buildSimulationWorld(
   });
   scene.add(new THREE.Mesh(skyGeo, skyMat));
 
+  // Soft procedural cloud sprites
+  const cloudCanvas = document.createElement('canvas');
+  cloudCanvas.width = 256;
+  cloudCanvas.height = 256;
+  const cloudContext = cloudCanvas.getContext('2d');
+  if (cloudContext) {
+    const cloudGradient = cloudContext.createRadialGradient(128, 128, 8, 128, 128, 128);
+    cloudGradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    cloudGradient.addColorStop(0.35, 'rgba(255, 255, 255, 0.92)');
+    cloudGradient.addColorStop(0.68, 'rgba(255, 255, 255, 0.45)');
+    cloudGradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    cloudContext.fillStyle = cloudGradient;
+    cloudContext.fillRect(0, 0, 256, 256);
+  }
+  const cloudTexture = new THREE.CanvasTexture(cloudCanvas);
+  cloudTexture.colorSpace = THREE.SRGBColorSpace;
+
+  const cloudSprites: THREE.Sprite[] = [];
+  const cloudSpeeds: number[] = [];
+  let cloudSeed = 0x2f6c9a;
+  const nextCloudRandom = () => {
+    cloudSeed = (cloudSeed * 1664525 + 1013904223) >>> 0;
+    return cloudSeed / 0xffffffff;
+  };
+  for (let i = 0; i < 22; i++) {
+    const cloudMaterial = new THREE.SpriteMaterial({
+      map: cloudTexture,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      fog: true,
+    });
+    const cloud = new THREE.Sprite(cloudMaterial);
+    cloud.position.set(
+      (nextCloudRandom() - 0.5) * 820,
+      105 + nextCloudRandom() * 38,
+      (nextCloudRandom() - 0.5) * 820,
+    );
+    const cloudWidth = 58 + nextCloudRandom() * 72;
+    cloud.scale.set(cloudWidth, cloudWidth * (0.42 + nextCloudRandom() * 0.2), 1);
+    cloud.renderOrder = -2;
+    cloudSprites.push(cloud);
+    cloudSpeeds.push(0.55 + nextCloudRandom() * 0.75);
+    scene.add(cloud);
+  }
+
   // 2. Warm/Cool Lighting Rig (<= 1 Shadow Caster)
-  const hemi = new THREE.HemisphereLight(0x7aa2d4, 0x1e242e, 1.08);
+  const hemi = new THREE.HemisphereLight(0x90cfff, 0x5e5a4e, 1.75);
   hemi.position.set(0, 120, 0);
   scene.add(hemi);
 
-  const sunKey = new THREE.DirectionalLight(0xffbe82, 2.15);
+  const sunKey = new THREE.DirectionalLight(0xfff4dc, 3.1);
   sunKey.position.set(95, 72, -105);
+  sunKey.target.position.set(0, 0, 0);
+  scene.add(sunKey.target);
   if (!isSoftwareGl) {
     sunKey.castShadow = true;
-    sunKey.shadow.mapSize.set(1024, 1024);
+    sunKey.shadow.mapSize.set(2048, 2048);
     sunKey.shadow.camera.near = 10;
     sunKey.shadow.camera.far = 360;
     sunKey.shadow.camera.left = -140;
@@ -93,6 +143,8 @@ export function buildSimulationWorld(
     sunKey.shadow.camera.bottom = -140;
     sunKey.shadow.bias = -0.0005;
     sunKey.shadow.normalBias = 0.02;
+  } else {
+    sunKey.shadow.mapSize.set(1024, 1024);
   }
   scene.add(sunKey);
 
@@ -111,10 +163,38 @@ export function buildSimulationWorld(
 
   // 3. Expanded 480m Terrain, Harbor Water & Asphalt Network
   const baseTerrainMat = new THREE.MeshStandardMaterial({
-    color: 0x1e2b24,
+    color: 0xffffff,
     roughness: 0.92,
     metalness: 0.05,
   });
+  const grassCanvas = document.createElement('canvas');
+  grassCanvas.width = 256;
+  grassCanvas.height = 256;
+  const grassContext = grassCanvas.getContext('2d')!;
+  grassContext.fillStyle = '#527c43';
+  grassContext.fillRect(0, 0, 256, 256);
+  let grassSeed = 7891;
+  const grassRandom = () => {
+    grassSeed = (grassSeed * 16807) % 2147483647;
+    return (grassSeed - 1) / 2147483646;
+  };
+  for (let i = 0; i < 3600; i++) {
+    const x = grassRandom() * 256;
+    const y = grassRandom() * 256;
+    const light = grassRandom() > 0.5;
+    grassContext.strokeStyle = light ? 'rgba(170, 190, 105, 0.28)' : 'rgba(25, 62, 33, 0.3)';
+    grassContext.lineWidth = 0.6 + grassRandom() * 1.2;
+    grassContext.beginPath();
+    grassContext.moveTo(x, y);
+    grassContext.lineTo(x + (grassRandom() - 0.5) * 2, y - 2 - grassRandom() * 4);
+    grassContext.stroke();
+  }
+  const grassTexture = new THREE.CanvasTexture(grassCanvas);
+  grassTexture.colorSpace = THREE.SRGBColorSpace;
+  grassTexture.wrapS = grassTexture.wrapT = THREE.RepeatWrapping;
+  grassTexture.repeat.set(200, 200);
+  grassTexture.anisotropy = maxAniso;
+  baseTerrainMat.map = grassTexture;
   const baseTerrain = new THREE.Mesh(new THREE.PlaneGeometry(1100, 1100), baseTerrainMat);
   baseTerrain.rotation.x = -Math.PI / 2;
   baseTerrain.position.y = 0;
@@ -149,22 +229,126 @@ export function buildSimulationWorld(
   roadBase.receiveShadow = true;
   scene.add(roadBase);
 
+  const brickCanvas = document.createElement('canvas');
+  brickCanvas.width = 256;
+  brickCanvas.height = 256;
+  const brickContext = brickCanvas.getContext('2d')!;
+  brickContext.fillStyle = '#77736d';
+  brickContext.fillRect(0, 0, 256, 256);
+  const brickColors = ['#9a4935', '#a6533b', '#8e4030', '#aa5940', '#974733'];
+  for (let row = 0; row < 8; row++) {
+    const brickY = row * 32 + 2;
+    const offset = row % 2 === 0 ? 0 : -32;
+    for (let col = -1; col < 5; col++) {
+      const brickX = col * 64 + offset + 2;
+      brickContext.fillStyle = brickColors[(row * 3 + col + 20) % brickColors.length];
+      brickContext.fillRect(brickX, brickY, 60, 28);
+      brickContext.fillStyle = 'rgba(255, 220, 190, 0.08)';
+      brickContext.fillRect(brickX + 2, brickY + 2, 56, 2);
+    }
+  }
+  const brickMap = new THREE.CanvasTexture(brickCanvas);
+  brickMap.colorSpace = THREE.SRGBColorSpace;
+  brickMap.wrapS = brickMap.wrapT = THREE.RepeatWrapping;
+  brickMap.anisotropy = maxAniso;
+
+  const sidewalkBaseMat = new THREE.MeshStandardMaterial({ color: 0x77736d, roughness: 0.88 });
+  const sidewalkTopMat = new THREE.MeshStandardMaterial({ map: brickMap, roughness: 0.88 });
+  const curbMat = new THREE.MeshStandardMaterial({ color: 0xb9b8b2, roughness: 0.78 });
+  const curbEdgeMat = new THREE.MeshStandardMaterial({ color: 0x3f4548, roughness: 0.9 });
+  const curbGeometries: THREE.BufferGeometry[] = [];
+  const sidewalkGeometries: THREE.BufferGeometry[] = [];
+  const addCurbStrip = (width: number, depth: number, x: number, z: number) => {
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(width, 0.18, depth), curbMat);
+    curb.position.set(x, 0.09, z);
+    curb.receiveShadow = true;
+    scene.add(curb);
+    curbGeometries.push(curb.geometry);
+
+    const darkEdge = new THREE.Mesh(new THREE.BoxGeometry(width, 0.035, depth), curbEdgeMat);
+    darkEdge.position.set(x, 0.035, z);
+    scene.add(darkEdge);
+    curbGeometries.push(darkEdge.geometry);
+  };
+  for (const padSpec of SIDEWALK_ISLANDS) {
+    const padGeometry = new THREE.BoxGeometry(padSpec.w, 0.14, padSpec.d);
+    const pad = new THREE.Mesh(padGeometry, sidewalkBaseMat);
+    pad.position.set(padSpec.x, 0.07, padSpec.z);
+    pad.receiveShadow = true;
+    scene.add(pad);
+    sidewalkGeometries.push(padGeometry);
+
+    const topGeometry = new THREE.PlaneGeometry(padSpec.w, padSpec.d);
+    const topUv = topGeometry.getAttribute('uv');
+    for (let i = 0; i < topUv.count; i++) {
+      topUv.setXY(i, topUv.getX(i) * (padSpec.w / 1.5), topUv.getY(i) * (padSpec.d / 1.5));
+    }
+    topUv.needsUpdate = true;
+    const top = new THREE.Mesh(topGeometry, sidewalkTopMat);
+    top.rotation.x = -Math.PI / 2;
+    top.position.set(padSpec.x, 0.142, padSpec.z);
+    top.receiveShadow = true;
+    scene.add(top);
+    sidewalkGeometries.push(topGeometry);
+
+    const curbWidth = 0.42;
+    addCurbStrip(curbWidth, padSpec.d + curbWidth * 2, padSpec.x - padSpec.w / 2 - curbWidth / 2, padSpec.z);
+    addCurbStrip(curbWidth, padSpec.d + curbWidth * 2, padSpec.x + padSpec.w / 2 + curbWidth / 2, padSpec.z);
+    addCurbStrip(padSpec.w, curbWidth, padSpec.x, padSpec.z - padSpec.d / 2 - curbWidth / 2);
+    addCurbStrip(padSpec.w, curbWidth, padSpec.x, padSpec.z + padSpec.d / 2 + curbWidth / 2);
+  }
+
+  const updateClouds = (dt: number) => {
+    for (let i = 0; i < cloudSprites.length; i++) {
+      const cloud = cloudSprites[i];
+      if (!cloud.visible) continue;
+      cloud.position.x += cloudSpeeds[i] * dt;
+      if (cloud.position.x > 520) cloud.position.x = -520;
+    }
+  };
+
+  const updateShadowTarget = (x: number, z: number) => {
+    sunKey.target.position.set(x, 0, z);
+    sunKey.position.set(x + 95, 72, z - 105);
+  };
+
   const updateEnvironment = (timeOfDay: TimeOfDay, weather: Weather) => {
     const night = timeOfDay === 'night';
-    const top = night ? 0x050b17 : weather === 'storm' ? 0x18212d : weather === 'rain' ? 0x344452 : weather === 'fog' ? 0x87949d : weather === 'snow' ? 0x7892a1 : 0x355f87;
-    const mid = night ? 0x1b2b45 : weather === 'storm' ? 0x303b48 : weather === 'rain' ? 0x667783 : weather === 'fog' ? 0xb5bec2 : weather === 'snow' ? 0xb8c9d2 : 0x8bb8d1;
-    const horizon = night ? 0x343546 : weather === 'storm' ? 0x55585a : weather === 'rain' ? 0x858e91 : weather === 'fog' ? 0xc3c7c5 : weather === 'snow' ? 0xe0e7e8 : 0xf0c69a;
+    const top = night ? 0x050b17 : weather === 'storm' ? 0x18212d : weather === 'rain' ? 0x344452 : weather === 'fog' ? 0x87949d : weather === 'snow' ? 0x7892a1 : 0x247ee7;
+    const mid = night ? 0x1b2b45 : weather === 'storm' ? 0x303b48 : weather === 'rain' ? 0x667783 : weather === 'fog' ? 0xb5bec2 : weather === 'snow' ? 0xb8c9d2 : 0x78c5f4;
+    const horizon = night ? 0x343546 : weather === 'storm' ? 0x55585a : weather === 'rain' ? 0x858e91 : weather === 'fog' ? 0xc3c7c5 : weather === 'snow' ? 0xe0e7e8 : 0xfff1d5;
     const skyUniforms = skyMat.uniforms;
     skyUniforms.uTop.value.setHex(top);
     skyUniforms.uMid.value.setHex(mid);
     skyUniforms.uHorizon.value.setHex(horizon);
-    const fogHex = night ? 0x111827 : weather === 'fog' ? 0xb3bdc2 : weather === 'snow' ? 0xc2d0d5 : weather === 'storm' ? 0x39434e : weather === 'rain' ? 0x687781 : 0x8ca4b2;
-    const fogDensity = weather === 'fog' ? 0.009 : weather === 'storm' ? 0.0042 : weather === 'rain' ? 0.0032 : weather === 'snow' ? 0.0028 : night ? 0.0024 : 0.0015;
+    const fogHex = night ? 0x111827 : weather === 'fog' ? 0xb3bdc2 : weather === 'snow' ? 0xc2d0d5 : weather === 'storm' ? 0x39434e : weather === 'rain' ? 0x687781 : 0xdcefff;
+    const fogDensity = weather === 'fog' ? 0.009 : weather === 'storm' ? 0.0042 : weather === 'rain' ? 0.0032 : weather === 'snow' ? 0.0028 : night ? 0.0024 : 0.0008;
     scene.background = new THREE.Color(horizon);
     scene.fog = new THREE.FogExp2(fogHex, fogDensity);
-    hemi.intensity = night ? 0.34 : weather === 'storm' ? 0.72 : weather === 'rain' ? 0.92 : weather === 'snow' ? 1.35 : 1.45;
-    sunKey.color.setHex(night ? 0x879ac7 : weather === 'snow' ? 0xe5f2ff : 0xffc18a);
-    sunKey.intensity = night ? 0.12 : weather === 'storm' ? 0.55 : weather === 'rain' ? 0.95 : 2.15;
+    for (const cloud of cloudSprites) {
+      const cloudMaterial = cloud.material as THREE.SpriteMaterial;
+      cloud.visible = !night;
+      if (night) continue;
+      if (weather === 'fog') {
+        cloudMaterial.color.setHex(0xc6cccd);
+        cloudMaterial.opacity = 0.82;
+      } else if (weather === 'rain') {
+        cloudMaterial.color.setHex(0xaeb6bc);
+        cloudMaterial.opacity = 0.7;
+      } else if (weather === 'storm') {
+        cloudMaterial.color.setHex(0x737e87);
+        cloudMaterial.opacity = 0.68;
+      } else if (weather === 'snow') {
+        cloudMaterial.color.setHex(0xe6edf0);
+        cloudMaterial.opacity = 0.74;
+      } else {
+        cloudMaterial.color.setHex(0xffffff);
+        cloudMaterial.opacity = 0.78;
+      }
+    }
+    hemi.intensity = night ? 0.34 : weather === 'storm' ? 0.72 : weather === 'rain' ? 0.92 : weather === 'snow' ? 1.35 : 1.75;
+    sunKey.color.setHex(night ? 0x879ac7 : weather === 'snow' ? 0xe5f2ff : weather === 'storm' ? 0xffd8a8 : weather === 'rain' ? 0xffedc2 : 0xfff4dc);
+    sunKey.intensity = night ? 0.12 : weather === 'storm' ? 0.55 : weather === 'rain' ? 0.95 : weather === 'snow' ? 2.15 : 3.1;
     rimLight.intensity = night ? 0.42 : 0.72;
     depotGlow.intensity = night ? 26 : 4;
     apronGlow.intensity = night ? 10 : 1.5;
@@ -695,6 +879,109 @@ export function buildSimulationWorld(
   scene.add(trunkInst);
   scene.add(crownInst);
 
+  // Broadleaf roadside and park trees; keep trunks clear of road corridors and colliders.
+  const broadleafSites: Array<[number, number]> = [];
+  for (const x of [-210, 210]) {
+    for (const z of [-150, -75, 0, 75, 150]) broadleafSites.push([x, z]);
+  }
+  for (const z of [-210, 210]) {
+    for (const x of [-150, -75, 0, 75, 150]) broadleafSites.push([x, z]);
+  }
+  broadleafSites.push(
+    [-8, -130], [8, -130], [-78, -45], [-78, -30],
+    [-8, 92], [8, 92], [-8, 145], [8, 145],
+  );
+  const treeClearance = 3.5;
+  const roadClearanceRects = [
+    { x: 32, z: 0, halfW: 15, halfD: 204 },
+    { x: 0, z: 50, halfW: 204, halfD: 15 },
+    { x: -184, z: 0, halfW: 9, halfD: 204 },
+    { x: 184, z: 0, halfW: 9, halfD: 204 },
+    { x: 0, z: -184, halfW: 204, halfD: 9 },
+    { x: 0, z: 184, halfW: 204, halfD: 9 },
+    { x: 0, z: -84, halfW: 184, halfD: 8 },
+    { x: 0, z: 118, halfW: 184, halfD: 8 },
+    { x: -104, z: 0, halfW: 8, halfD: 184 },
+    { x: 96, z: -82, halfW: 4, halfD: 88 },
+    { x: 134, z: -82, halfW: 4, halfD: 88 },
+    { x: 110, z: -34, halfW: 72, halfD: 4 },
+    { x: 110, z: -132, halfW: 72, halfD: 4 },
+    { x: 235, z: 0, halfW: 4.5, halfD: 215 },
+    { x: 305, z: 0, halfW: 4.5, halfD: 215 },
+    { x: 270, z: -215, halfW: 39, halfD: 4.5 },
+    { x: 270, z: 215, halfW: 39, halfD: 4.5 },
+    { x: 214, z: 0, halfW: 21, halfD: 5 },
+  ];
+  const safeBroadleafSites = broadleafSites.filter(([x, z]) => {
+    const nearCollider = WORLD_COLLIDERS.some(
+      (collider) =>
+        Math.abs(x - collider.x) < collider.halfW + treeClearance &&
+        Math.abs(z - collider.z) < collider.halfD + treeClearance,
+    );
+    const nearRoad = roadClearanceRects.some(
+      (road) => Math.abs(x - road.x) < road.halfW + treeClearance &&
+        Math.abs(z - road.z) < road.halfD + treeClearance,
+    );
+    return !nearCollider && !nearRoad;
+  });
+
+  const broadleafTrunkGeo = new THREE.CylinderGeometry(0.28, 0.42, 6.4, 9);
+  broadleafTrunkGeo.translate(0, 3.2, 0);
+  const broadleafTrunkMat = new THREE.MeshStandardMaterial({ color: 0x68452e, roughness: 0.94 });
+  const broadleafTrunks = new THREE.InstancedMesh(broadleafTrunkGeo, broadleafTrunkMat, safeBroadleafSites.length);
+  broadleafTrunks.castShadow = true;
+
+  const broadleafCanopyGeo = new THREE.IcosahedronGeometry(1, 1);
+  const broadleafCanopyMats = [
+    new THREE.MeshStandardMaterial({ color: 0x347044, roughness: 0.9 }),
+    new THREE.MeshStandardMaterial({ color: 0x438348, roughness: 0.9 }),
+    new THREE.MeshStandardMaterial({ color: 0x55934c, roughness: 0.9 }),
+    new THREE.MeshStandardMaterial({ color: 0x2d633a, roughness: 0.9 }),
+  ];
+  const broadleafCanopies = broadleafCanopyMats.map(
+    (material) => new THREE.InstancedMesh(broadleafCanopyGeo, material, safeBroadleafSites.length),
+  );
+  const canopyLobes: Array<[number, number, number, number, number, number]> = [
+    [0, 5.85, 0, 2.25, 2.0, 2.15],
+    [-1.35, 5.35, 0.2, 1.75, 1.55, 1.8],
+    [1.35, 5.45, -0.2, 1.8, 1.6, 1.75],
+    [0.1, 6.75, 0.7, 1.8, 1.65, 1.75],
+  ];
+  const canopyTint = new THREE.Color();
+  safeBroadleafSites.forEach(([x, z], index) => {
+    const scale = 0.9 + ((index * 17) % 25) / 100;
+    const yaw = index * 1.73;
+    dummy.position.set(x, 0, z);
+    dummy.rotation.set(0, yaw, 0);
+    dummy.scale.set(scale, scale, scale);
+    dummy.updateMatrix();
+    broadleafTrunks.setMatrixAt(index, dummy.matrix);
+
+    const tint = 0.9 + ((index * 13) % 18) / 100;
+    for (let lobeIndex = 0; lobeIndex < canopyLobes.length; lobeIndex++) {
+      const [offsetX, offsetY, offsetZ, sizeX, sizeY, sizeZ] = canopyLobes[lobeIndex];
+      const rotatedX = offsetX * Math.cos(yaw) + offsetZ * Math.sin(yaw);
+      const rotatedZ = -offsetX * Math.sin(yaw) + offsetZ * Math.cos(yaw);
+      dummy.position.set(x + rotatedX * scale, offsetY * scale, z + rotatedZ * scale);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(sizeX * scale, sizeY * scale, sizeZ * scale);
+      dummy.updateMatrix();
+      broadleafCanopies[lobeIndex].setMatrixAt(index, dummy.matrix);
+      canopyTint.setRGB(tint, tint, tint);
+      broadleafCanopies[lobeIndex].setColorAt(index, canopyTint);
+    }
+  });
+  broadleafTrunks.instanceMatrix.needsUpdate = true;
+  broadleafTrunks.computeBoundingSphere();
+  for (const canopy of broadleafCanopies) {
+    canopy.instanceMatrix.needsUpdate = true;
+    if (canopy.instanceColor) canopy.instanceColor.needsUpdate = true;
+    canopy.castShadow = true;
+    canopy.computeBoundingSphere();
+    scene.add(canopy);
+  }
+  scene.add(broadleafTrunks);
+
   // 8. Instanced Highway & Boulevard Streetlights
   const lightPositions: Array<[number, number, number]> = [
     [16.5, -140, 0], [16.5, -95, 0], [16.5, -45, 0], [16.5, 0, 0], [16.5, 80, 0], [16.5, 140, 0],
@@ -736,9 +1023,25 @@ export function buildSimulationWorld(
     bayVisuals,
     updateTrafficSignals,
     updateEnvironment,
+    updateClouds,
+    updateShadowTarget,
     dispose: () => {
       skyGeo.dispose();
       skyMat.dispose();
+      cloudTexture.dispose();
+      cloudSprites.forEach((cloud) => (cloud.material as THREE.SpriteMaterial).dispose());
+      brickMap.dispose();
+      sidewalkGeometries.forEach((geometry) => geometry.dispose());
+      curbGeometries.forEach((geometry) => geometry.dispose());
+      sidewalkBaseMat.dispose();
+      sidewalkTopMat.dispose();
+      curbMat.dispose();
+      curbEdgeMat.dispose();
+      grassTexture.dispose();
+      broadleafTrunkGeo.dispose();
+      broadleafTrunkMat.dispose();
+      broadleafCanopyGeo.dispose();
+      broadleafCanopyMats.forEach((material) => material.dispose());
       asphaltMap.dispose();
       asphaltRough.dispose();
       gravelMap.dispose();

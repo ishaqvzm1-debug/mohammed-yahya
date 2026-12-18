@@ -684,7 +684,7 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
     renderer.toneMappingExposure = 1.15;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
 
     container.appendChild(renderer.domElement);
@@ -1335,6 +1335,7 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
       const spec = VEHICLE_SPECS[sim.vehicleId];
       const curPhase = phaseRef.current;
       world.updateTrafficSignals(now / 1000);
+      world.updateClouds(dt);
       const environment = environmentRef.current;
       const environmentKey = `${environment.timeOfDay}:${environment.weather}`;
       if (environmentKey !== activeEnvironment) {
@@ -1357,6 +1358,7 @@ export const GameCanvas = forwardRef<GameController, GameCanvasProps>(function G
       }
 
       playerState = sim.playerState;
+      world.updateShadowTarget(playerState.x, playerState.z);
       playerRig.root.position.set(playerState.x, 0, playerState.z);
       playerRig.root.rotation.y = playerState.heading;
 
