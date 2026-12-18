@@ -659,6 +659,8 @@ export function buildSimulationWorld(
     const w = col.halfW * 2;
     const d = col.halfD * 2;
 
+    if (col.id.startsWith('gateway_pillar_')) continue;
+
     if (col.kind === 'bollard') {
       const grp = new THREE.Group();
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, col.height, 12), bollardMat);
@@ -761,6 +763,92 @@ export function buildSimulationWorld(
       scene.add(winBand);
     }
   }
+
+  // Decorative gateway over the east-west expressway.
+  const gatewayGroup = new THREE.Group();
+  gatewayGroup.position.set(60, 0, 50);
+  const gatewayGeometries: THREE.BufferGeometry[] = [];
+  const gatewayBlueMat = new THREE.MeshStandardMaterial({ color: 0x1261ad, roughness: 0.62 });
+  const gatewayWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf4f7f8, roughness: 0.72 });
+  const gatewayPillarMat = new THREE.MeshStandardMaterial({ color: 0x175c9e, roughness: 0.7 });
+  const addGatewayBox = (
+    width: number,
+    height: number,
+    depth: number,
+    x: number,
+    y: number,
+    z: number,
+    material: THREE.Material,
+  ) => {
+    const geometry = new THREE.BoxGeometry(width, height, depth);
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    gatewayGroup.add(mesh);
+    gatewayGeometries.push(geometry);
+    return mesh;
+  };
+
+  for (const pillarZ of [-15.5, 15.5]) {
+    const pillar = addGatewayBox(2.2, 9.5, 2.2, 0, 4.75, pillarZ, gatewayPillarMat);
+    collidableMeshes.push(pillar);
+    addGatewayBox(2.6, 0.55, 2.6, 0, 0.275, pillarZ, gatewayBlueMat);
+    addGatewayBox(2.3, 0.3, 2.3, 0, 0.72, pillarZ, gatewayWhiteMat);
+    addGatewayBox(2.28, 0.34, 2.28, 0, 8.86, pillarZ, gatewayWhiteMat);
+    addGatewayBox(0.24, 6.9, 0.12, -1.14, 4.9, pillarZ, gatewayWhiteMat);
+    addGatewayBox(0.24, 6.9, 0.12, 1.14, 4.9, pillarZ, gatewayWhiteMat);
+
+    const capGeometry = new THREE.ConeGeometry(1.7, 1.5, 4);
+    capGeometry.rotateY(Math.PI / 4);
+    const cap = new THREE.Mesh(capGeometry, gatewayBlueMat);
+    cap.position.set(0, 10.75, pillarZ);
+    cap.castShadow = true;
+    gatewayGroup.add(cap);
+    gatewayGeometries.push(capGeometry);
+    addGatewayBox(2.3, 0.18, 2.3, 0, 9.62, pillarZ, gatewayWhiteMat);
+  }
+
+  addGatewayBox(2.4, 1.8, 33.2, 0, 9.8, 0, gatewayBlueMat);
+  const gatewayCanvas = document.createElement('canvas');
+  gatewayCanvas.width = 1024;
+  gatewayCanvas.height = 256;
+  const gatewayContext = gatewayCanvas.getContext('2d')!;
+  const bannerGradient = gatewayContext.createLinearGradient(0, 0, 1024, 256);
+  bannerGradient.addColorStop(0, '#0b4f91');
+  bannerGradient.addColorStop(0.5, '#176fbd');
+  bannerGradient.addColorStop(1, '#0b4f91');
+  gatewayContext.fillStyle = bannerGradient;
+  gatewayContext.fillRect(0, 0, 1024, 256);
+  gatewayContext.strokeStyle = '#eaf6ff';
+  gatewayContext.lineWidth = 12;
+  gatewayContext.strokeRect(8, 8, 1008, 240);
+  gatewayContext.fillStyle = '#ffffff';
+  gatewayContext.font = 'bold 112px system-ui, sans-serif';
+  gatewayContext.textAlign = 'center';
+  gatewayContext.textBaseline = 'middle';
+  gatewayContext.shadowColor = 'rgba(0, 0, 0, 0.45)';
+  gatewayContext.shadowBlur = 10;
+  gatewayContext.fillText('SELAMAT JALAN', 512, 132);
+  const gatewayTextMap = new THREE.CanvasTexture(gatewayCanvas);
+  gatewayTextMap.colorSpace = THREE.SRGBColorSpace;
+  const gatewayBackTextMap = gatewayTextMap.clone();
+  gatewayBackTextMap.repeat.x = -1;
+  gatewayBackTextMap.offset.x = 1;
+  const gatewayFrontTextMat = new THREE.MeshBasicMaterial({ map: gatewayTextMap, side: THREE.DoubleSide });
+  const gatewayBackTextMat = new THREE.MeshBasicMaterial({ map: gatewayBackTextMap, side: THREE.DoubleSide });
+  for (const [x, rotationY, material] of [
+    [-1.21, -Math.PI / 2, gatewayFrontTextMat],
+    [1.21, Math.PI / 2, gatewayBackTextMat],
+  ] as const) {
+    const textGeometry = new THREE.PlaneGeometry(27, 1.15);
+    const textPanel = new THREE.Mesh(textGeometry, material);
+    textPanel.position.set(x, 9.82, 0);
+    textPanel.rotation.y = rotationY;
+    gatewayGroup.add(textPanel);
+    gatewayGeometries.push(textGeometry);
+  }
+  scene.add(gatewayGroup);
 
   // Fuel Station Canopy over fuel_p1 & fuel_p2 (X=-136, Z=76)
   const fuelRoof = new THREE.Mesh(new THREE.BoxGeometry(20, 0.55, 7), roofDarkMat);
@@ -1042,6 +1130,14 @@ export function buildSimulationWorld(
       broadleafTrunkMat.dispose();
       broadleafCanopyGeo.dispose();
       broadleafCanopyMats.forEach((material) => material.dispose());
+      gatewayGeometries.forEach((geometry) => geometry.dispose());
+      gatewayBlueMat.dispose();
+      gatewayWhiteMat.dispose();
+      gatewayPillarMat.dispose();
+      gatewayTextMap.dispose();
+      gatewayBackTextMap.dispose();
+      gatewayFrontTextMat.dispose();
+      gatewayBackTextMat.dispose();
       asphaltMap.dispose();
       asphaltRough.dispose();
       gravelMap.dispose();

@@ -101,6 +101,10 @@ export const WORLD_COLLIDERS: WorldBoxCollider[] = [
   { id: 'med_ew_c', label: 'E-W Expressway Median Mid', x: -44, z: 50, halfW: 48, halfD: 0.75, height: 0.75, kind: 'median' },
   { id: 'med_ew_e', label: 'E-W Expressway Median East', x: 114, z: 50, halfW: 56, halfD: 0.75, height: 0.75, kind: 'median' },
 
+  // Selamat Jalan gateway pillars beside the east-west expressway.
+  { id: 'gateway_pillar_n', label: 'Gateway North Pillar', x: 60, z: 34.5, halfW: 1.3, halfD: 1.3, height: 9.5, kind: 'building' },
+  { id: 'gateway_pillar_s', label: 'Gateway South Pillar', x: 60, z: 65.5, halfW: 1.3, halfD: 1.3, height: 9.5, kind: 'building' },
+
   // East-side roadside homes beside the off-road test loop.
   { id: 'rural_house_n', label: 'North Track House', x: 270, z: -142, halfW: 4, halfD: 3.5, height: 4.4, kind: 'building' },
   { id: 'rural_house_mid', label: 'Trackside House', x: 270, z: 0, halfW: 4, halfD: 3.5, height: 4.4, kind: 'building' },
